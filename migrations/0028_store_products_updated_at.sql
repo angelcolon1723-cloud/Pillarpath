@@ -1,0 +1,40 @@
+-- 0028_store_products_updated_at.sql — READY TO APPLY (prepared 2026-10-13)
+-- Source diagnosis: nightly CJ stock sync, run of 2026-10-13 03:15 EDT.
+--
+-- The parser fix shipped 2026-10-12 (deploy 5282a92) works: the Oct 13 run
+-- checked 112 products, skipped 0 — CJ's real warehouse numbers now read
+-- correctly for every product. But every UPDATE failed, so ok:false and no
+-- quantities were written.
+--
+-- Root cause, verified in code + migrations on 2026-10-13:
+--   src/lib/suppliers/stock-sync.ts (lines ~144 and ~149) runs
+--     update store_products    set stock_quantity = ..., updated_at = now()
+--     update supplier_products set inventory = ...,      updated_at = now()
+--   supplier_products HAS updated_at (migration 0004, line 40).
+--   store_products does NOT — created in 0002 with only created_at, and
+--   0021 added stock_quantity but no updated_at. The first UPDATE throws,
+--   the error is caught per-product, and the second UPDATE never runs.
+--
+-- Fix: add the one missing column. Idempotent, matches the
+-- `updated_at timestamptz not null default now()` pattern used across
+-- the schema (0002 carts, 0004 supplier_products, etc.). No code change
+-- needed — stock-sync.ts is already correct once the column exists.
+--
+-- Deploy path (per the real PillarPath contract, NOT the stale
+-- workspace AGENTS.md template): apply this migration to prod Neon,
+-- in the same pass as the usual flow — edit locally ->
+-- npm run typecheck + npm run build -> commit -> push via GitHub Git
+-- Database API snapshot (never force-push; parent to remote main) ->
+-- verify the exact Vercel deployment is READY.
+-- (If migrations are applied outside the deploy, apply this file to the
+-- Neon DATABASE_URL database before the next nightly run.)
+--
+-- Proof after applying: trigger "Sync stock from CJ" in the Stockroom
+-- (or wait for the nightly run, next: 2026-10-14 03:15 EDT) and confirm
+-- checked 112 / skipped 0 / updated > 0 / ok: true, plus spot-check one
+-- product's stock_quantity against CJ's actual US warehouse number.
+-- Until this lands, shelf stock numbers remain the publish-time defaults
+-- and the oversell guard King approved on 2026-10-06 is still not on.
+
+alter table store_products
+  add column if not exists updated_at timestamptz not null default now();
