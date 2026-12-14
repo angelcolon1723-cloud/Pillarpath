@@ -196,7 +196,9 @@ export function landscape(
     frustum.setFromProjectionMatrix(
       vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
     );
-    const range = [26, 36, 46][quality];
+    // Normalize graphics tier before indexing distance budgets.
+    const tier = Number.isFinite(quality) ? Math.max(0, Math.min(2, Math.round(quality))) : 0;
+    const range = [26, 36, 46][tier];
     for (const mesh of details) {
       const b = mesh.parent.position;
       mesh.visible = mesh.parent.isScene || Math.hypot(b.x - p.x, b.z - p.z) < range;
@@ -205,7 +207,7 @@ export function landscape(
       const b = slot.g.position;
       const distance = Math.hypot(b.x - p.x, b.z - p.z);
       bounds.center.copy(b);
-      slot.g.visible = frustum.intersectsSphere(bounds) && distance < [67, 85, 110][quality];
+      slot.g.visible = frustum.intersectsSphere(bounds) && distance < [67, 85, 110][tier];
     }
   };
 }
