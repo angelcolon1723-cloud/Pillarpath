@@ -5,6 +5,7 @@ import { explorer } from "./explorer";
 import { arcade } from "./arcade";
 import { AmbientTransition } from "../ambientTransition";
 import { LivingEnvironment } from "../livingEnvironment";
+import { PracticeActivity } from "../practiceActivities";
 import "./garden.css";
 
 const options = [
@@ -21,6 +22,8 @@ export function Garden({ exit }: { exit: () => void }) {
     [inside, setInside] = useState(false),
     [answer, setAnswer] = useState(""),
     [hint, tell] = useState(true);
+  const practice = useRef(new PracticeActivity("Academy of Tomorrow"));
+  const [activity, setActivity] = useState(() => practice.current.state());
   const [colors, change] = useState<string[]>(() => {
     try {
       const data = JSON.parse(localStorage.getItem("garden-colors") || "null");
@@ -287,6 +290,7 @@ export function Garden({ exit }: { exit: () => void }) {
         onClick={() => {
           if (near) {
             setAnswer("");
+            setActivity(practice.current.reset());
             show("learn");
           } else controls.current.wave = true;
         }}
@@ -344,6 +348,17 @@ export function Garden({ exit }: { exit: () => void }) {
                 </button>
               ))}
               <p role="status">{answer}</p>
+              <h3>Light and plant growth</h3>
+              <p>Practice only · No Units awarded · {activity.progress}/{activity.total}</p>
+              {activity.completed ? (
+                <p>Compare: with sufficient light, plants can make more sugar than in darkness, when other conditions are equal.</p>
+              ) : (
+                <button disabled={!near} onClick={() => {
+                  if (activity.next) setActivity(practice.current.perform(activity.next, near));
+                }}>
+                  {activity.next === "set-control" ? "Set equal water and soil" : activity.next === "change-light" ? "Compare light and shade" : "Review the predicted results"}
+                </button>
+              )}
             </>
           )}
           <button onClick={() => show("")}>Return to garden</button>
