@@ -1,0 +1,124 @@
+#garden {
+  position: fixed;
+  inset: 0;
+  background: #163731;
+  color: white;
+  touch-action: none;
+  user-select: none;
+  font: 15px system-ui;
+  overflow: hidden;
+}
+#garden canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+#garden header {
+  position: absolute;
+  top: calc(14px + env(safe-area-inset-top));
+  left: 18px;
+  right: 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+}
+#garden header span,
+#garden aside,
+#garden button,
+#garden section {
+  background: #092b2bec;
+  border: 1px solid #ffdf994f;
+  border-radius: 24px;
+  padding: 11px 18px;
+  box-shadow: 0 3px 12px #0002;
+}
+#garden header span {
+  font: 18px Georgia;
+}
+#garden small {
+  display: block;
+  color: #ffdb89;
+  font: 700 9px system-ui;
+  letter-spacing: 2px;
+  margin-bottom: 3px;
+}
+#garden button {
+  pointer-events: auto;
+  cursor: pointer;
+  min-height: 46px;
+  font-weight: 600;
+}
+#garden .pad,
+#garden .action {
+  position: absolute;
+  bottom: calc(30px + env(safe-area-inset-bottom));
+  right: 24px;
+}
+#garden .action {
+  bottom: calc(52px + env(safe-area-inset-bottom));
+  background: #ffe1a2;
+  color: #0d3536;
+}
+#garden .pad {
+  left: 24px;
+  width: 106px;
+  height: 106px;
+  border: 2px solid #fff9;
+  background: #12343655;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+#garden .pad div {
+  width: 42px;
+  height: 42px;
+  background: #fffdf0dc;
+  border-radius: 50%;
+}
+#garden aside {
+  position: absolute;
+  bottom: calc(164px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 13px;
+  pointer-events: none;
+}
+#garden section {
+  position: absolute;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  width: min(94%, 370px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 20px;
+  display: grid;
+  gap: 10px;
+  max-height: 82%;
+  overflow: auto;
+  touch-action: pan-y;
+}
+#garden h2 {
+  font: 25px Georgia;
+  color: #ffdf99;
+}
+#garden .palette {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+#garden .palette button {
+  width: 46px;
+  min-height: 46px;
+}
+#garden [aria-pressed="true"] {
+  outline: 3px solid #fff;
+}
+@media (max-height: 550px) {
+  #garden section {
+    left: auto;
+    right: 12px;
+    transform: none;
+    width: 44%;
+  }
+}

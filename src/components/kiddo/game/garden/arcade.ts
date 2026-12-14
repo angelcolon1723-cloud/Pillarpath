@@ -1,0 +1,394 @@
+import * as T from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import type { Wall } from "../motion";
+export function arcade(scene: T.Scene) {
+  const walls: Wall[] = [],
+    pi = Math.PI,
+    loader = new T.TextureLoader();
+  const sky = loader.load("/plaza/kloppenheim_06.webp");
+  sky.colorSpace = T.SRGBColorSpace;
+  sky.mapping = T.EquirectangularReflectionMapping;
+  scene.background = scene.environment = sky;
+  scene.environmentIntensity = 0.43;
+  scene.fog = new T.FogExp2(0xfce1be, 0.021);
+  const sun = new T.DirectionalLight(0xffe2ba, 3.2);
+  sun.position.set(7, 14, 6);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, {
+    left: -14,
+    right: 14,
+    top: 14,
+    bottom: -14,
+    near: 0.2,
+    far: 42,
+  });
+  sun.shadow.normalBias = 0.018;
+  sun.shadow.bias = -0.0002;
+  scene.add(sun, new T.HemisphereLight(0xfffafa, 0xd7a78a, 1.43));
+  function material(color: string, metalness = 0, file = "", u = 1, v = u) {
+    const m = new T.MeshStandardMaterial({ color, metalness, roughness: metalness ? 0.29 : 0.77 });
+    if (file) {
+      const tex = loader.load("/plaza/" + file + ".webp");
+      tex.wrapS = tex.wrapT = T.RepeatWrapping;
+      tex.colorSpace = T.SRGBColorSpace;
+      tex.repeat.set(u, v);
+      tex.anisotropy = 4;
+      m.map = tex;
+      if (u > 1) {
+        m.bumpMap = tex;
+        m.bumpScale = 0.092;
+      }
+    }
+    return m;
+  }
+  const leather = material("#a03c27"),
+    stone = material("#fff1d7", 0, "sandstone_blocks_05", 2, 3),
+    floor = material("#fff2df", 0, "cobblestone_floor_01", 7, 9),
+    wood = material("#b07759", 0, "brown_planks_03", 4, 4),
+    brass = material("#ffc46b", 0.72),
+    teal = material("#134449", 0.36),
+    cream = material("#fff1cd"),
+    glass = material("#95cddd", 0.28),
+    light = material("#fff3bd");
+  light.emissive.set("#ffca67");
+  glass.transparent = true;
+  glass.opacity = 0.19;
+  glass.depthWrite = false;
+  glass.side = T.DoubleSide;
+  const batches = new Map<T.Material, T.BufferGeometry[]>();
+  function piece(
+    g: T.BufferGeometry,
+    m: T.Material,
+    x: number,
+    y: number,
+    z: number,
+    rx = 0,
+    ry = 0,
+    rz = 0,
+  ) {
+    g.rotateX(rx).rotateY(ry).rotateZ(rz).translate(x, y, z);
+    if (!batches.has(m)) batches.set(m, []);
+    batches.get(m)!.push(g.index ? g.toNonIndexed() : g);
+  }
+  function box(
+    m: T.Material,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    ry = 0,
+    rz = 0,
+  ) {
+    piece(new T.BoxGeometry(w, h, d), m, x, y, z, 0, ry, rz);
+  }
+  function wall(x: number, z: number, w: number, d: number, height = 6) {
+    walls.push({ left: x - w / 2, right: x + w / 2, front: z - d / 2, back: z + d / 2, height });
+  }
+  function lathe(m: T.Material, x: number, z: number, points: number[][]) {
+    piece(
+      new T.LatheGeometry(
+        points.map(([r, y]) => new T.Vector2(r, y)),
+        24,
+      ),
+      m,
+      x,
+      0,
+      z,
+    );
+  }
+  function arch(m: T.Material, x: number, y: number, z: number, r: number, t: number, angle = 0) {
+    piece(new T.TorusGeometry(r, t, 8, 40, pi), m, x, y, z, 0, angle);
+  }
+  function lamp(x: number, y: number, z: number) {
+    piece(new T.SphereGeometry(0.171, 16, 12), light, x, y, z);
+    for (const s of [-1, 1])
+      piece(new T.CylinderGeometry(0.108, 0.115, 0.052, 16), brass, x, y + s * 0.144, z);
+  }
+  box(floor, 0, -0.09, 1, 18, 0.18, 24);
+  box(wood, 0, -0.045, -5, 13, 0.1, 10);
+  for (const s of [-1, 1]) {
+    for (const x of [1.52, 1.68, 4.3])
+      box(x === 1.68 ? brass : teal, x * s, 0.01, 1, x === 1.68 ? 0.036 : 0.094, 0.01, 22);
+    wall(s * 7.1, 1, 0.32, 22);
+    box(stone, s * 7.1, 0.52, 1, 0.32, 1.04, 22);
+    box(cream, s * 7.1, 1.06, 1, 0.46, 0.1, 22);
+    for (let i = 0; i < 6; i++) {
+      const z = -8 + 3.6 * i;
+      arch(teal, 7 * s, 3.5, z, 1.8, 0.095, pi / 2);
+      arch(brass, 7 * s, 3.5, z, 1.63, 0.035, pi / 2);
+      box(teal, s * 7, 2.76, z - 1.8, 0.16, 5.52, 0.16);
+      for (let j = -2; j <= 2; j++) box(teal, s * 7, 2.3, z + j * 0.56, 0.055, 2.48, 0.055);
+    }
+  }
+  wall(0, -10, 14, 0.4);
+  wall(0, 12, 14, 0.4);
+  for (const z of [-10, 12]) {
+    box(stone, 0, 2.85, z, 14, 5.7, 0.38);
+    for (const x of [-4.5, 0, 4.5]) {
+      box(teal, x, 2.34, z + 0.21 * (z < 0 ? 1 : -1), 3.88, 4.68, 0.08);
+      arch(brass, x, 2.5, z + 0.33 * (z < 0 ? 1 : -1), 1.74, 0.048);
+    }
+  }
+  for (const z of [-9.65, -6.45, -3.25, 0]) {
+    arch(teal, 0, 3.72, z, 5.52, 0.118);
+    arch(brass, 0, 3.72, z, 5.29, 0.04);
+    for (let i = 1; i < 24; i++) {
+      const a = (pi * i) / 24;
+      box(teal, 5.51 * Math.cos(a), 3.72 + 5.51 * Math.sin(a), z, 0.065, 0.29, 0.09, 0, a - pi / 2);
+    }
+    for (const s of [-1, 1]) {
+      const x = 5.52 * s;
+      wall(x, z, 0.86, 0.86);
+      lathe(cream, x, z, [
+        [0.44, 0],
+        [0.44, 0.15],
+        [0.37, 0.19],
+        [0.37, 0.47],
+        [0.408, 0.49],
+        [0.408, 0.58],
+        [0.32, 0.62],
+        [0.29, 0.74],
+        [0.24, 3.21],
+        [0.33, 3.4],
+        [0.37, 3.44],
+        [0.38, 3.64],
+        [0.48, 3.72],
+      ]);
+      for (const y of [0.23, 0.59, 3.31, 3.58])
+        piece(
+          new T.CylinderGeometry(y === 3.31 ? 0.3 : 0.39, y === 3.31 ? 0.3 : 0.39, 0.046, 24),
+          brass,
+          x,
+          y,
+          z,
+        );
+      for (let j = 0; j < 12; j++)
+        piece(
+          new T.CylinderGeometry(0.024, 0.028, 2.58, 6),
+          cream,
+          x + 0.264 * Math.sin((j * pi) / 6),
+          2,
+          z + 0.264 * Math.cos((j * pi) / 6),
+        );
+      lamp(x - s * 0.46, 2.62, z);
+      box(teal, x - s * 0.32, 2.41, z, 0.48, 0.058, 0.079);
+    }
+  }
+  for (let i = 0; i <= 20; i++) {
+    const a = (i * pi) / 20;
+    box(teal, 5.55 * Math.cos(a), 3.72 + 5.55 * Math.sin(a), -4.9, 0.06, 0.082, 10, 0, a);
+  }
+  piece(
+    new T.CylinderGeometry(5.61, 5.61, 10, 48, 1, true, pi / 2, pi),
+    glass,
+    0,
+    3.72,
+    -4.9,
+    pi / 2,
+  );
+  for (const s of [-1, 1]) {
+    wall(s * 4.55, 0, 5.1, 0.54);
+    box(stone, s * 4.55, 2.95, 0, 5.1, 5.9, 0.54);
+    for (const y of [0.29, 0.54, 4.98, 5.21, 5.83, 6])
+      box(y === 5.21 ? brass : cream, s * 4.55, y, 0, 5.26, 0.115, 0.82);
+    for (const x of [2.18, 6.8]) {
+      box(cream, s * x, 2.52, 0, 0.4, 5.04, 0.91);
+      for (const y of [0.31, 4.71, 4.88]) box(brass, s * x, y, 0, 0.52, 0.092, 1.04);
+    }
+    box(teal, s * 4.47, 2.5, 0.29, 3.28, 4.36, 0.1);
+    arch(brass, s * 4.47, 2.92, 0.39, 1.48, 0.058);
+    for (let i = -3; i <= 3; i++) box(brass, s * 4.47 + i * 0.45, 1.87, 0.38, 0.03, 2.18, 0.04);
+    for (let j = 0; j < 10; j++)
+      box(
+        brass,
+        s * 4.47 + 0.74 * Math.cos((j * pi) / 10),
+        2.92 + 0.74 * Math.sin((j * pi) / 10),
+        0.4,
+        1.47,
+        0.029,
+        0.039,
+        0,
+        (j * pi) / 10,
+      );
+    for (const z of [-6.9, -3.9]) {
+      const x = s * 4.18;
+      wall(x, z, 1.18, 2.84, 2.22);
+      box(wood, x, 1.13, z, 0.55, 2.26, 2.82);
+      for (let j = 0; j < 6; j++) {
+        box(brass, x, 0.34 + j * 0.35, z, 0.74, 0.043, 2.85);
+        if (j < 5)
+          for (let i = 0; i < 22; i++)
+            box(
+              [teal, leather, cream, wood][(i * 7 + j) % 4],
+              x - s * 0.31,
+              0.499 + j * 0.35,
+              z - 1.29 + i * 0.12,
+              0.19,
+              0.27 + 0.046 * Math.sin(i * 4 + j),
+              0.105,
+            );
+      }
+    }
+  }
+  arch(cream, 0, 3.24, 0, 2.03, 0.27);
+  arch(brass, 0, 3.24, 0.34, 1.94, 0.056);
+  for (let j = 0; j < 20; j++)
+    box(
+      teal,
+      3.62 * Math.cos((j * pi) / 19),
+      3.23 + 3.62 * Math.sin((j * pi) / 19),
+      0,
+      3.13,
+      0.046,
+      0.08,
+      0,
+      (j * pi) / 19,
+    );
+  for (const r of [2.4, 3.46, 4.03]) arch(brass, 0, 3.23, 0, r, 0.054);
+  const canvas = document.createElement("canvas");
+  canvas.width = 1024;
+  canvas.height = 156;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#103838";
+  ctx.fillRect(0, 0, 1024, 156);
+  ctx.strokeStyle = ctx.fillStyle = "#ffdb92";
+  ctx.lineWidth = 6;
+  ctx.strokeRect(9, 9, 1006, 138);
+  ctx.font = "bold 76px Georgia";
+  ctx.textAlign = "center";
+  ctx.fillText("READING GARDEN", 512, 104);
+  const sign = new T.CanvasTexture(canvas);
+  sign.colorSpace = T.SRGBColorSpace;
+  piece(new T.PlaneGeometry(5.2, 0.79), new T.MeshBasicMaterial({ map: sign }), 0, 5.68, 0.61);
+  // Sunburst clerestory at the end of the nave.
+  const panes = ["#43748c", "#d77748", "#e7a445", "#378580"].map((color) => {
+    const m = material(color);
+    m.emissive.set(color).multiplyScalar(0.57);
+    return m;
+  });
+  piece(new T.CircleGeometry(3.28, 64), teal, 0, 5.05, -9.57);
+  for (let i = 0; i < 36; i++) {
+    const a = (i * pi) / 18;
+    for (const [r, R, k] of [
+      [0.51, 1.6, 2],
+      [1.68, 2.55, 1],
+      [2.61, 3.16, 0],
+    ]) {
+      piece(new T.RingGeometry(r, R, 4, 1, a, 0.153), panes[(i + k) % 4], 0, 5.05, -9.53);
+    }
+  }
+  for (const r of [0.48, 1.65, 2.58, 3.22])
+    piece(new T.TorusGeometry(r, 0.041, 6, 60), brass, 0, 5.05, -9.48);
+  piece(new T.CircleGeometry(0.45, 36), light, 0, 5.05, -9.46);
+  const globe = new T.Group();
+  scene.add(globe);
+  globe.position.set(0, 1.46, -6.3);
+  wall(0, -6.3, 1.66, 1.66, 2.6);
+  lathe(teal, 0, -6.3, [
+    [0.9, 0],
+    [0.9, 0.14],
+    [0.66, 0.21],
+    [0.4, 0.63],
+    [0.51, 0.69],
+    [0, 0.69],
+  ]);
+  for (let i = 0; i < 5; i++) {
+    const ring = new T.Mesh(new T.TorusGeometry(0.52 + i * 0.052, 0.018, 8, 48), brass);
+    ring.rotation.set(i * 0.68, i * 0.55, 0.4);
+    globe.add(ring);
+  }
+  globe.add(new T.Mesh(new T.SphereGeometry(0.246, 30, 20), light));
+  scene.add(globe);
+  const glow = new T.PointLight(0xffb042, 9, 5);
+  glow.position.copy(globe.position);
+  scene.add(glow);
+  for (const s of [-1, 1]) {
+    box(brass, s * 1.95, 2.08, -9.69, 0.053, 4.16, 0.1);
+    piece(
+      new T.PlaneGeometry(2.33, 2.33),
+      material("#ffffff", 0, s < 0 ? "better-than-yesterday" : "cosmic-rocket"),
+      s * 4.5,
+      2.31,
+      -9.66,
+    );
+  }
+  let seed = 32;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const foliage = new T.Group();
+  scene.add(foliage);
+  const greens = ["#174832", "#428046", "#85a640", "#d95c68", "#f6b054"].map((c) => {
+    const m = material(c);
+    m.side = T.DoubleSide;
+    return m;
+  });
+  const leaves: T.Matrix4[][] = greens.map(() => []);
+  for (const s of [-1, 1])
+    for (const z of [2, 5.8, 9.7, -1.57, -8.86]) {
+      const x = s * (z > 0 ? 3.62 : 2.86);
+      wall(x, z, 1.76, 1.76, 2);
+      lathe(teal, x, z, [
+        [0.65, 0],
+        [0.72, 0.17],
+        [0.88, 0.64],
+        [0.94, 0.69],
+        [0.94, 0.76],
+        [0, 0.76],
+      ]);
+      lathe(brass, x, z, [
+        [0.94, 0.68],
+        [0.96, 0.71],
+        [0.96, 0.74],
+        [0.94, 0.76],
+      ]);
+      for (let i = 0; i < 205; i++) {
+        const a = random() * pi * 2,
+          r = random() * 0.85,
+          h = 0.8 + random() * 0.29 + (0.85 - r) * 0.75;
+        const flower = i % 6 === 1,
+          k = flower ? 3 + (i % 2) : i % 3;
+        const obj = new T.Object3D();
+        obj.position.set(x + Math.sin(a) * r, h, z + Math.cos(a) * r);
+        obj.rotation.set(0, a, 0);
+        obj.rotateX(r * 1.58);
+        obj.scale.setScalar(flower ? 0.21 : 0.39 + random() * 0.6);
+        obj.updateMatrix();
+        leaves[k].push(obj.matrix);
+      }
+    }
+  greens.forEach((m, i) => {
+    const g =
+      i > 2
+        ? new T.DodecahedronGeometry(0.35, 0)
+        : new T.LatheGeometry(
+            [
+              new T.Vector2(0, -0.31),
+              new T.Vector2(0.125, 0.02),
+              new T.Vector2(0.078, 0.26),
+              new T.Vector2(0, 0.46),
+            ],
+            5,
+          ).scale(1, 1, 0.25);
+    const mesh = new T.InstancedMesh(g, m, leaves[i].length);
+    leaves[i].forEach((a, j) => mesh.setMatrixAt(j, a));
+    mesh.castShadow = true;
+    foliage.add(mesh);
+  });
+  for (const [m, list] of batches) {
+    const mesh = new T.Mesh(mergeGeometries(list), m);
+    mesh.castShadow = !m.transparent;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
+  return {
+    walls,
+    update(t: number) {
+      globe.rotation.y = t * 0.48;
+      glow.intensity = 9 + Math.sin(t * 2);
+      foliage.position.x = 0.027 * Math.sin(1.4 * t);
+      sun.intensity = 3.12 + 0.22 * Math.cos(t * 0.19);
+    },
+  };
+}

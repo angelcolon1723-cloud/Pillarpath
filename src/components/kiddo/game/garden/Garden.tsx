@@ -1,0 +1,346 @@
+import { useEffect, useRef, useState } from "react";
+import * as T from "three";
+import { Boom, Motor, steering, clamp, ease } from "../motion";
+import { explorer } from "./explorer";
+import { arcade } from "./arcade";
+import "./garden.css";
+
+const options = [
+  ["Jacket", "#137a86", "#b33647", "#4759a8", "#8b4585", "#493632"],
+  ["Hair", "#271723", "#683620", "#ba783c", "#19181b", "#513849"],
+  ["Skin", "#ad6040", "#633825", "#874329", "#d19265", "#f2c29f"],
+];
+export function Garden({ exit }: { exit: () => void }) {
+  const view = useRef<HTMLCanvasElement>(null),
+    stick = useRef<HTMLDivElement>(null),
+    controls = useRef({ panel: "", wave: false, colors: options.map((o) => o[1]) });
+  const [panel, show] = useState(""),
+    [near, setNear] = useState(false),
+    [inside, setInside] = useState(false),
+    [answer, setAnswer] = useState(""),
+    [hint, tell] = useState(true);
+  const [colors, change] = useState<string[]>(() => {
+    try {
+      const data = JSON.parse(localStorage.getItem("garden-colors") || "null");
+      if (options.every((o, i) => o.slice(1).includes(data?.[i]))) return data;
+    } catch {}
+    return options.map((o) => o[1]);
+  });
+  useEffect(() => {
+    controls.current.panel = panel;
+    controls.current.colors = colors;
+    try {
+      localStorage.setItem("garden-colors", JSON.stringify(colors));
+    } catch {}
+  }, [panel, colors]);
+  useEffect(() => {
+    const canvas = view.current!,
+      knob = stick.current!,
+      pad = knob.parentElement!;
+    const renderer = new T.WebGLRenderer({
+      canvas,
+      antialias: false,
+      powerPreference: "high-performance",
+    });
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = T.PCFShadowMap;
+    const scene = new T.Scene(),
+      cam = new T.PerspectiveCamera(52, 1, 0.045, 90),
+      garden = arcade(scene),
+      hero = explorer();
+    scene.add(hero.root);
+    const p = hero.root.position,
+      boom = new Boom(),
+      motor = new Motor();
+    p.z = 7.45;
+    motor.heading = Math.PI;
+    let yaw = 0,
+      pitch = -0.042,
+      distance = 4.26,
+      previous = 0,
+      t = 0,
+      phase = 0,
+      blend = 0,
+      wave = 0,
+      close = false,
+      indoors = false,
+      quality = Math.min(devicePixelRatio, 1.6),
+      elapsed = 0,
+      frames = 0;
+    boom.radius = distance;
+    boom.pitch = pitch;
+    function resize() {
+      const w = canvas.clientWidth,
+        h = canvas.clientHeight;
+      cam.aspect = w / h;
+      cam.updateProjectionMatrix();
+      renderer.setPixelRatio(quality);
+      renderer.setSize(w, h, false);
+    }
+    resize();
+    const abort = new AbortController(),
+      opt = { signal: abort.signal },
+      keys = new Set<string>();
+    window.addEventListener("resize", resize, opt);
+    window.addEventListener("keydown", (e) => keys.add(e.code), opt);
+    window.addEventListener("keyup", (e) => keys.delete(e.code), opt);
+    let move = -1,
+      look = -1,
+      mx = 0,
+      my = 0,
+      lx = 0,
+      ly = 0;
+    function center() {
+      mx = my = 0;
+      move = -1;
+      knob.style.transform = "";
+    }
+    function release() {
+      center();
+      look = -1;
+      keys.clear();
+      motor.stop();
+    }
+    window.addEventListener("blur", release, opt);
+    document.addEventListener("visibilitychange", release, opt);
+    function drag(e: PointerEvent) {
+      const r = pad.getBoundingClientRect(),
+        x = e.clientX - r.x - r.width / 2,
+        y = e.clientY - r.y - r.height / 2,
+        k = Math.max(32, Math.hypot(x, y));
+      mx = x / k;
+      my = y / k;
+      knob.style.transform = "translate(" + 32 * mx + "px," + 32 * my + "px)";
+    }
+    pad.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (move !== -1) return;
+        move = e.pointerId;
+        pad.setPointerCapture(move);
+        drag(e);
+        tell(false);
+      },
+      opt,
+    );
+    pad.addEventListener(
+      "pointermove",
+      (e) => {
+        if (e.pointerId === move) drag(e);
+      },
+      opt,
+    );
+    canvas.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (look !== -1) return;
+        look = e.pointerId;
+        canvas.setPointerCapture(look);
+        lx = e.clientX;
+        ly = e.clientY;
+        tell(false);
+      },
+      opt,
+    );
+    canvas.addEventListener(
+      "pointermove",
+      (e) => {
+        if (e.pointerId !== look) return;
+        yaw -= (e.clientX - lx) * 0.008;
+        pitch = clamp(pitch + (e.clientY - ly) * 0.005, -0.08, 0.44);
+        lx = e.clientX;
+        ly = e.clientY;
+      },
+      opt,
+    );
+    for (const el of [canvas, pad])
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const)
+        el.addEventListener(
+          type,
+          (e) => {
+            const id = (e as PointerEvent).pointerId;
+            if (move === id) center();
+            if (look === id) look = -1;
+          },
+          opt,
+        );
+    canvas.addEventListener(
+      "wheel",
+      (e) => {
+        distance = clamp(distance + e.deltaY * 0.003, 2.65, 5.4);
+      },
+      opt,
+    );
+    const hintTimer = setTimeout(() => tell(false), 6700);
+    function blocked(x: number, z: number) {
+      return garden.walls.some(
+        (w) => x > w.left - 0.31 && x < w.right + 0.31 && z > w.front - 0.31 && z < w.back + 0.31,
+      );
+    }
+    function tick(now: number) {
+      const dt = previous ? Math.min(0.1, (now - previous) / 1000) : 0;
+      previous = now;
+      t += dt;
+      const c = controls.current,
+        style = c.panel === "style";
+      if (c.panel) release();
+      const v = steering(
+        mx + Number(keys.has("KeyD")) - Number(keys.has("KeyA")),
+        my + Number(keys.has("KeyS")) - Number(keys.has("KeyW")),
+        boom.yaw,
+        2.04,
+      );
+      const x = p.x,
+        z = p.z;
+      motor.step(p, v.x, v.z, dt);
+      if (blocked(p.x, z)) p.x = x;
+      if (blocked(p.x, p.z)) p.z = z;
+      const walk = Math.hypot(p.x - x, p.z - z);
+      phase += walk * 4.13;
+      blend = ease(blend, dt ? Math.min(1, (walk / dt) * 1.22) : 0, 18, dt);
+      if (c.wave) {
+        wave = 2.15;
+        c.wave = false;
+      }
+      wave = Math.max(0, wave - dt);
+      const face = style || wave > 0;
+      const diff = (face ? boom.yaw : motor.heading) - hero.root.rotation.y;
+      hero.root.rotation.y +=
+        Math.atan2(Math.sin(diff), Math.cos(diff)) * (dt === 0 ? 1 : 1 - Math.exp(-15 * dt));
+      hero.style(c.colors[0], c.colors[1], c.colors[2]);
+      hero.animate(t, phase, blend, Math.min(1, wave * 4, (2.15 - wave) * 4));
+      garden.update(t);
+      const eye = boom.follow(p, yaw, style ? 0 : pitch, style ? 1.56 : distance, dt, garden.walls);
+      const target = style ? 1.34 : 1.26;
+      cam.position.set(eye.x, eye.y + target - 1.7, eye.z);
+      cam.lookAt(p.x, target, p.z);
+      hero.root.visible = boom.radius > 0.66;
+      if (close !== Math.hypot(p.x, p.z + 6.3) < 2.98) {
+        close = !close;
+        setNear(close);
+      }
+      if (indoors !== p.z < 0) {
+        indoors = !indoors;
+        setInside(indoors);
+      }
+      renderer.render(scene, cam);
+      frames++;
+      elapsed += dt;
+      if (elapsed > 3) {
+        const next = clamp(
+          quality + (frames / elapsed < 25 ? -0.15 : frames / elapsed > 53 ? 0.08 : 0),
+          0.82,
+          Math.min(1.6, devicePixelRatio),
+        );
+        if (next !== quality) {
+          quality = next;
+          resize();
+        }
+        elapsed = frames = 0;
+      }
+    }
+    renderer.setAnimationLoop(tick);
+    return () => {
+      clearTimeout(hintTimer);
+      abort.abort();
+      renderer.setAnimationLoop(null);
+      scene.environment?.dispose();
+      scene.traverse((o) => {
+        if (o instanceof T.Mesh) {
+          o.geometry.dispose();
+          o.material.map?.dispose();
+          o.material.dispose();
+          if (o instanceof T.InstancedMesh) o.dispose();
+          if (o instanceof T.SkinnedMesh) o.skeleton.dispose();
+        }
+        if (o instanceof T.DirectionalLight) o.shadow.dispose();
+      });
+      renderer.dispose();
+    };
+  }, []);
+  return (
+    <div id="garden">
+      <canvas ref={view} />
+      <header>
+        <span>
+          <small>PILLAR PLAZA</small>
+          {inside ? "Reading Garden" : "Orchard Court"}
+        </span>
+        <button onClick={() => show("menu")} aria-label="Menu">
+          •••
+        </button>
+      </header>
+      {hint && <aside>Walk with the circle · Drag to look</aside>}
+      <div className="pad">
+        <div ref={stick} />
+      </div>
+      <button
+        className="action"
+        onClick={() => {
+          if (near) {
+            setAnswer("");
+            show("learn");
+          } else controls.current.wave = true;
+        }}
+      >
+        {near ? "Explore the Sun" : "Wave"}
+      </button>
+      {panel && (
+        <section>
+          <h2>
+            {panel === "menu"
+              ? "Pillar Plaza"
+              : panel === "style"
+                ? "Your explorer"
+                : "The solar garden"}
+          </h2>
+          {panel === "menu" ? (
+            <>
+              <button onClick={() => show("style")}>Customize explorer</button>
+              <button onClick={exit}>Leave garden</button>
+            </>
+          ) : panel === "style" ? (
+            options.map(([label, ...palette], i) => (
+              <div key={label}>
+                {label}
+                <div className="palette">
+                  {palette.map((color, j) => (
+                    <button
+                      key={color}
+                      aria-label={label + " " + (j + 1)}
+                      aria-pressed={colors[i] === color}
+                      style={{ background: color }}
+                      onClick={() => change(colors.map((v, k) => (i === k ? color : v)))}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))
+          ) : (
+            <>
+              <p>
+                What do the leaves in this garden use to turn water and carbon dioxide into sugar?
+              </p>
+              {["Sunlight", "Soil"].map((a) => (
+                <button
+                  key={a}
+                  onClick={() =>
+                    setAnswer(
+                      a === "Sunlight"
+                        ? "Yes! Leaves capture light energy through photosynthesis."
+                        : "Soil provides minerals. Look up through the glass for another clue.",
+                    )
+                  }
+                >
+                  {a}
+                </button>
+              ))}
+              <p role="status">{answer}</p>
+            </>
+          )}
+          <button onClick={() => show("")}>Return to garden</button>
+        </section>
+      )}
+    </div>
+  );
+}
