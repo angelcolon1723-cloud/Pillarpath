@@ -2109,8 +2109,12 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   on(exhibitButton,'click',()=>{if(!inside||nearbyExhibit<0)return;resetStick();walkTarget=null;lessonTitle.textContent=exhibitNames[nearbyExhibit];lessonText.textContent=exhibitLessons[nearbyExhibit];lessonPanel.style.display='block';lessonClose.focus();});
   on(lessonClose,'click',()=>{lessonPanel.style.display='none';exhibitButton.focus();});
   let savedView = {yaw:0,pitch:0,dist:13};
+  let lastInteriorTransition = -Infinity;
   on(hallButton,"click",()=>{
+    const now = performance.now();
+    if (now - lastInteriorTransition < 450) return;
     if(!inside && (shiftActive || liveOn || $("pp3d-modal").style.display === "flex")) {say("Finish your current activity or turn off Live before visiting.");return;}
+    lastInteriorTransition = now;
     lessonPanel.style.display='none';exhibitButton.style.display='none';nearbyExhibit=-1;
     motor.stop();inside=!inside; walkTarget=null; autoPilot=false; resetStick();
     if(inside){if(inAcademy)academy.add(hallAvatar);else if(inGrove)grove.add(hallAvatar);else pavilion.add(hallAvatar);academyButton.style.display="none";groveButton.style.display="none";savedView={yaw,pitch,dist};yaw=roomBoom.yaw=0;pitch=roomBoom.pitch=0.3;dist=roomBoom.radius=6;hallAvatar.position.set(0,0,10);hallCam.position.set(0,5,14);panel.style.visibility="hidden";hud.style.visibility="hidden";}
@@ -2118,6 +2122,11 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     rd.shadowMap.needsUpdate=true;
     hallButton.textContent=inside?"Exit to Pillar Plaza":"Enter visitor pavilion";
     hallButton.style.display=inside?"":"none";travel.style.display=inside?"none":"";groveButton.style.display="none";academyButton.style.display="none";
+    if (inside) hallButton.focus({preventScroll:true});
+    else travel.focus({preventScroll:true});
+    if (!reducedMotion && typeof wrap.animate === "function") {
+      wrap.animate([{opacity:0.55},{opacity:1}], {duration:320,easing:"ease-out"});
+    }
   });
   // Doubtlings — King's Emotion Codex as living wisps. Naming a feeling makes it smaller.
   interface Wisp { emo: Emotion; g: any; core: any; halo: any; tx: number; tz: number; whisperCd: number; facedCd: number }
