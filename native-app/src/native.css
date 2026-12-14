@@ -1,0 +1,41 @@
+/* Native bundle entry CSS: web styles verbatim + self-hosted fonts + locked-screen rules. */
+@import "../../src/styles.css";
+@source "../../src";
+@source "./";
+
+/* Self-hosted fonts (latin woff2 from Google Fonts, downloaded 2026-12-13;
+   variable files, one per family, declared per weight the web app loads).
+   No network at first paint. Fraunces is loaded by the web root but used
+   nowhere in src, so it is not bundled. */
+@font-face{font-family:'Baloo 2';font-style:normal;font-weight:600;font-display:swap;src:url('/fonts/baloo-2.woff2') format('woff2');}
+@font-face{font-family:'Baloo 2';font-style:normal;font-weight:700;font-display:swap;src:url('/fonts/baloo-2.woff2') format('woff2');}
+@font-face{font-family:'Baloo 2';font-style:normal;font-weight:800;font-display:swap;src:url('/fonts/baloo-2.woff2') format('woff2');}
+@font-face{font-family:'Caveat';font-style:normal;font-weight:500;font-display:swap;src:url('/fonts/caveat.woff2') format('woff2');}
+@font-face{font-family:'Caveat';font-style:normal;font-weight:600;font-display:swap;src:url('/fonts/caveat.woff2') format('woff2');}
+@font-face{font-family:'Caveat';font-style:normal;font-weight:700;font-display:swap;src:url('/fonts/caveat.woff2') format('woff2');}
+@font-face{font-family:'IBM Plex Mono';font-style:normal;font-weight:500;font-display:swap;src:url('/fonts/ibm-plex-mono.woff2') format('woff2');}
+@font-face{font-family:'Orbitron';font-style:normal;font-weight:600;font-display:swap;src:url('/fonts/orbitron.woff2') format('woff2');}
+@font-face{font-family:'Orbitron';font-style:normal;font-weight:700;font-display:swap;src:url('/fonts/orbitron.woff2') format('woff2');}
+@font-face{font-family:'Orbitron';font-style:normal;font-weight:800;font-display:swap;src:url('/fonts/orbitron.woff2') format('woff2');}
+@font-face{font-family:'Outfit';font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/outfit.woff2') format('woff2');}
+@font-face{font-family:'Outfit';font-style:normal;font-weight:500;font-display:swap;src:url('/fonts/outfit.woff2') format('woff2');}
+@font-face{font-family:'Outfit';font-style:normal;font-weight:600;font-display:swap;src:url('/fonts/outfit.woff2') format('woff2');}
+
+/* Locked app screens (3c594ce rules, restated for the bundle root):
+   vertical scroll only, no sideways pan, no rubber-band drift. */
+html,
+body,
+#root {
+  overflow-x: clip;
+  max-width: 100%;
+  overscroll-behavior: none;
+}
+body {
+  touch-action: pan-y;
+  background: #060614;
+  /* Full-screen: respect notch / status-bar insets. The bottom dock
+     already carries its own safe-area padding in the shell. */
+  padding-top: env(safe-area-inset-top);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}

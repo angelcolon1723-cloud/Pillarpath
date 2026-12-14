@@ -63,6 +63,12 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     background: #000;
+    /* Enlarged text/display scaling must never make the page wider
+       than the phone: no horizontal pan, no clipped right edge. */
+    overflow-x: clip;
+    max-width: 100%;
+    /* Locked app screens: no rubber-band / pull-to-refresh drift. */
+    overscroll-behavior: none;
   }
 
   button:not(:disabled),
@@ -79,6 +85,13 @@
     /* Small/older phones and large display-scaling settings must never
        get sideways scrolling from decorative off-canvas elements. */
     overflow-x: clip;
+    max-width: 100%;
+    /* Locked app screens (King): vertical scroll only — no pinch
+       zoom, no double-tap zoom, no sideways pan. Surfaces with
+       their own gestures (Pillar Plaza game, studio canvases) set
+       touch-action: none themselves and keep their pinch/draw. */
+    touch-action: pan-y;
+    overscroll-behavior: none;
   }
 
   h1,

@@ -36,7 +36,9 @@ import { getCookie } from "@tanstack/react-start/server";
 import { randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import { ensureDbReady, getPglite } from "../db";
+import { sendPasswordResetEmail } from "../email.server";
 import { emailAndPasswordEnabled } from "./email-password";
+import { NATIVE_APP_ORIGIN } from "./native-cors";
 import { GATE_PROVIDER_ID, gateIdentitySessions } from "./gate-session.server";
 import { sessionCookieFix } from "./session-cookie-fix.server";
 import { GROK_PROVIDERS } from "./providers";
@@ -121,9 +123,14 @@ const baseURL = explicitBaseURL ?? {
 
 // Origins Better Auth accepts on credentialed POSTs (sign-up/sign-in, etc.).
 // Missing entries here surface as FORBIDDEN "Invalid origin".
+// The standalone native app (Capacitor WebView) signs in from
+// https://localhost with a bearer token; trusting that exact origin lets
+// its credentialed auth POSTs pass Better Auth's origin check. CORS for
+// it is scoped in ./native-cors (no credentials, bearer only).
 const trustedOrigins: string[] = explicitBaseURL
-  ? [explicitBaseURL, ...LOCAL_DEV_ORIGINS]
+  ? [explicitBaseURL, NATIVE_APP_ORIGIN, ...LOCAL_DEV_ORIGINS]
   : [
+      NATIVE_APP_ORIGIN,
       // Host wildcards (matched against Origin's host)
       ...previewAllowedHosts,
       // Full-origin wildcards (matched against Origin)
@@ -250,7 +257,38 @@ export const auth = betterAuth({
   },
 
   // Local email/password — toggled only via `./email-password` (not a plugin).
-  ...(emailAndPasswordEnabled ? { emailAndPassword: { enabled: true } } : {}),
+  ...(emailAndPasswordEnabled
+    ? {
+        emailAndPassword: {
+          enabled: true,
+          // Password reset / set-password. Better Auth's reset flow creates
+          // a credential account when the user has none (e.g. Google-only
+          // accounts), so this also lets social-only users set a password.
+          // Send failures are logged and rethrown: Better Auth catches and
+          // logs them (runInBackgroundOrAwait) while still answering the
+          // request generically, so a failed send is visible in runtime
+          // logs without leaking whether the account exists.
+          sendResetPassword: async ({
+            user,
+            url,
+          }: {
+            user: { email: string };
+            url: string;
+          }) => {
+            try {
+              await sendPasswordResetEmail(user.email, url);
+            } catch (err) {
+              console.error("[auth] password reset email failed", {
+                error: err instanceof Error ? err.message : String(err),
+              });
+              throw err;
+            }
+          },
+          resetPasswordTokenExpiresIn: 3600,
+          revokeSessionsOnPasswordReset: true,
+        },
+      }
+    : {}),
 
   // PillarPath's OWN direct social providers (Google, Apple, Facebook,
   // TikTok, X via Better Auth built-ins; Instagram + Snapchat via

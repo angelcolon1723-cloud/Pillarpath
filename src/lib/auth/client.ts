@@ -239,15 +239,49 @@ export async function signInDirect(
   if (error) throw new Error(error.message ?? "Sign-in failed");
 }
 
-let appLinkHandled = "";
+// Deep links already completed in THIS WebView lifetime, with timestamps.
+// Capacitor's getLaunchUrl() keeps returning the original launch intent on
+// every full-page reload, so without this guard the app-cookie reload
+// re-runs the whole handoff. The guard is time-boxed, NOT permanent: the
+// old single-string dedupe swallowed a genuine retry of the same link
+// forever if the first attempt hung or failed, which read to the user as
+// a silent bounce back to the sign-in screen.
+const appLinksHandled = new Map<string, number>();
+const APP_LINK_DEDUPE_MS = 15_000;
+
 /**
  * Complete a native sign-in from the `pillarpath://auth?...` deep link the
  * /auth/app-return bridge sends back. Stores the session token as the
- * app's bearer credential, refreshes the session, and navigates to the
- * destination the user originally wanted. Returns false for URLs that
- * aren't ours.
+ * app's bearer credential and navigates to /auth/app-cookie, which
+ * validates the token server-side, transplants the session cookie into
+ * the WebView jar, and lands on the destination. Returns false for URLs
+ * that aren't ours.
+ *
+ * Nothing here may block navigation: the previous version awaited
+ * getSession() and Browser.close() before navigating, so a hang in
+ * either (Browser.close is iOS-only in Capacitor; on Android the deep
+ * link itself already foregrounds the app and closes the Custom Tab)
+ * stranded the user on the sign-in screen with no error. Validation
+ * belongs to /auth/app-cookie, which now reports failures with distinct
+ * error codes the login banner surfaces.
  */
-export async function completeAppAuthDeepLink(rawUrl: string): Promise<boolean> {
+const LAUNCH_LINK_KEY = "pp:launch-auth-link-handled";
+const LAUNCH_LINK_TTL_MS = 10 * 60 * 1000;
+/** Non-reversible fingerprint so the raw token is never stored. */
+function linkFingerprint(rawUrl: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < rawUrl.length; i++) {
+    h1 = Math.imul(h1 ^ rawUrl.charCodeAt(i), 0x01000193);
+    h2 = Math.imul(h2 + rawUrl.charCodeAt(i), 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(36)}.${(h2 >>> 0).toString(36)}`;
+}
+
+export async function completeAppAuthDeepLink(
+  rawUrl: string,
+  opts?: { fromLaunchUrl?: boolean },
+): Promise<boolean> {
   let u: URL;
   try {
     u = new URL(rawUrl);
@@ -255,32 +289,44 @@ export async function completeAppAuthDeepLink(rawUrl: string): Promise<boolean> 
     return false;
   }
   if (u.protocol !== "pillarpath:" || u.host !== "auth") return false;
-  if (appLinkHandled === rawUrl) return true; // launch-url + event double-fire
-  appLinkHandled = rawUrl;
+  // Capacitor's getLaunchUrl() keeps returning the ORIGINAL launch
+  // intent after every full-page reload, and the in-memory map above
+  // resets on reload — so a stale launch link could re-run the whole
+  // handoff (app-cookie reload -> Loading -> intro) mid-session.
+  // Launch-url links therefore dedupe in sessionStorage by fingerprint
+  // (never the raw token). Warm appUrlOpen links are genuine new
+  // intents and keep the time-boxed in-memory guard, so a real retry
+  // with a fresh link is never swallowed.
+  if (opts?.fromLaunchUrl) {
+    try {
+      const fp = linkFingerprint(rawUrl);
+      const prev = window.sessionStorage.getItem(LAUNCH_LINK_KEY);
+      if (prev) {
+        const [prevFp, prevAt] = prev.split(":");
+        if (prevFp === fp && Date.now() - Number(prevAt) < LAUNCH_LINK_TTL_MS) {
+          return true;
+        }
+      }
+      window.sessionStorage.setItem(LAUNCH_LINK_KEY, `${fp}:${Date.now()}`);
+    } catch {
+      /* storage unavailable — in-memory guard still applies */
+    }
+  }
+  const handledAt = appLinksHandled.get(rawUrl);
+  if (handledAt && Date.now() - handledAt < APP_LINK_DEDUPE_MS) return true;
+  appLinksHandled.set(rawUrl, Date.now());
   clearOAuthInflight();
   const rawDest = u.searchParams.get("dest") ?? "/";
   const dest = rawDest.startsWith("/") && !rawDest.startsWith("//") ? rawDest : "/";
   const token = u.searchParams.get("token");
   if (!token) {
-    window.location.href = `/login?error=${encodeURIComponent(u.searchParams.get("error") ?? "sign_in_failed")}`;
+    window.location.href = `/login?error=${encodeURIComponent(u.searchParams.get("error") ?? "app_handoff_failed")}`;
     return true;
   }
   setBearerToken(token);
-  try {
-    await authClient.getSession();
-  } catch {
-    /* session store will recover on next fetch */
-  }
-  try {
-    const { Browser } = await import("@capacitor/browser");
-    await Browser.close();
-  } catch {
-    /* custom tab already closed */
-  }
-  // Transplant the session into the WebView's cookie jar (server
-  // functions resolve sessions from cookies): /auth/app-cookie
-  // validates the token and sets the real session cookie, then lands
-  // on dest.
+  // Fire-and-forget session refresh so the client store is warm on
+  // arrival; navigation must not wait on it.
+  void authClient.getSession().catch(() => {});
   window.location.href = `/auth/app-cookie?token=${encodeURIComponent(token)}&dest=${encodeURIComponent(dest)}`;
   return true;
 }

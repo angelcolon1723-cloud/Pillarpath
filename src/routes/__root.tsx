@@ -44,7 +44,11 @@ function NativeAuthDeepLinks() {
     (async () => {
       const { App } = await import("@capacitor/app");
       const handle = await App.addListener("appUrlOpen", (e) => {
-        void completeAppAuthDeepLink(e.url);
+        // Never swallow a handoff failure silently — land on /login with
+        // a visible error code instead of a mystery bounce.
+        completeAppAuthDeepLink(e.url).catch(() => {
+          window.location.href = "/login?error=app_handoff_failed";
+        });
       });
       if (cancelled) {
         void handle.remove();
@@ -54,7 +58,11 @@ function NativeAuthDeepLinks() {
         void handle.remove();
       };
       const launch = await App.getLaunchUrl().catch(() => null);
-      if (launch?.url) void completeAppAuthDeepLink(launch.url);
+      if (launch?.url) {
+        completeAppAuthDeepLink(launch.url, { fromLaunchUrl: true }).catch(() => {
+          window.location.href = "/login?error=app_handoff_failed";
+        });
+      }
     })().catch(() => {});
     return () => {
       cancelled = true;
@@ -70,7 +78,8 @@ export const Route = createRootRoute({
       { charSet: "utf-8" },
       {
         name: "viewport",
-        content: "width=device-width, initial-scale=1, viewport-fit=cover",
+        content:
+          "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover",
       },
       { title: APP_NAME },
       { name: "theme-color", content: "#070312" },

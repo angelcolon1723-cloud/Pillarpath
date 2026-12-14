@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ArrowRight,
   Backpack,
@@ -27,7 +27,6 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { SignedIn, SignedOut } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { RoleGate } from "@/components/role-gate";
 import { PillarpathApp } from "@/components/pillarpath-app";
@@ -38,19 +37,20 @@ import { PillarMark } from "@/components/kiddo/mark";
 export const Route = createFileRoute("/")({ component: Home });
 
 function Home() {
-  const { isPending } = useCurrentUserState();
-  if (isPending) return <BootScreen />;
+  const { user, isPending } = useCurrentUserState();
+  // Once signed in, a session refetch (window focus, token refresh)
+  // flipping isPending must NOT unmount the app shell — that remount
+  // replayed Loading + the launch intro mid-session. BootScreen is
+  // only for the first resolution; a settled signed-out state
+  // (!isPending && !user) still lands on the public page.
+  const [seenUser, setSeenUser] = useState(false);
+  if (user && !seenUser) setSeenUser(true);
+  if (isPending && !seenUser) return <BootScreen />;
+  if (!isPending && !user) return <Landing />;
   return (
-    <>
-      <SignedOut>
-        <Landing />
-      </SignedOut>
-      <SignedIn>
-        <RoleGate>
-          <PillarpathApp />
-        </RoleGate>
-      </SignedIn>
-    </>
+    <RoleGate>
+      <PillarpathApp />
+    </RoleGate>
   );
 }
 

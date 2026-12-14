@@ -350,8 +350,8 @@ function PlazaFriendsCard({ childId, childName }: { childId: number; childName: 
   return (
     <Card className="p-5">
       <div className="flex items-start justify-between gap-3">
-        <div>
-          <CardTitle className="text-base">👥 Plaza friends &amp; Live</CardTitle>
+        <div className="min-w-0 flex-1">
+          <CardTitle className="text-base leading-snug">👥 Plaza friends &amp; Live</CardTitle>
           <CardHint className="mt-0.5">
             {childName}&apos;s approved contacts for the game — family, approved friends, approved classmates. Nobody else can ever appear in their plaza.
           </CardHint>
@@ -361,7 +361,7 @@ function PlazaFriendsCard({ childId, childName }: { childId: number; childName: 
           disabled={busy}
           onClick={() => act(() => setPlazaLiveEnabled({ data: { childId, enabled: !social.liveEnabled } }))}
           className={cn(
-            "shrink-0 rounded-full px-3 py-1.5 text-xs font-extrabold",
+            "shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-extrabold",
             social.liveEnabled ? "bg-emerald-500/20 text-emerald-300" : "bg-white/10 text-muted",
           )}
         >
@@ -372,7 +372,7 @@ function PlazaFriendsCard({ childId, childName }: { childId: number; childName: 
       {social.incoming.length > 0 ? (
         <div className="mt-3 space-y-2">
           {social.incoming.map((f) => (
-            <div key={f.friendshipId} className="flex items-center gap-3 rounded-xl bg-surface-2/70 px-3 py-2.5">
+            <div key={f.friendshipId} className="flex flex-wrap items-center gap-3 rounded-xl bg-surface-2/70 px-3 py-2.5">
               <span className="text-xl">{f.avatar}</span>
               <p className="min-w-0 flex-1 text-sm">
                 <b>{f.name}</b> wants to be {childName}&apos;s plaza friend.
@@ -433,6 +433,7 @@ function PlazaFriendsCard({ childId, childName }: { childId: number; childName: 
               onChange={(e) => setRedeemValue(e.target.value.replace(/\D/g, "").slice(0, 6))}
               placeholder="6-digit code"
               inputMode="numeric"
+              className="min-w-0 flex-1"
             />
             <Button size="sm" disabled={busy || redeemValue.length !== 6} onClick={redeem}>
               Connect
@@ -640,39 +641,39 @@ export function Dashboard({
   ];
 
   return (
-    <section className="space-y-5">
+    <section className="min-w-0 max-w-full space-y-5">
       {/* Greeting */}
       <div>
         <p className="text-sm font-medium text-muted">Parent workspace</p>
-        <h1 className="font-display text-3xl font-semibold tracking-tight">
+        <h1 className="break-words font-display text-3xl font-semibold leading-tight tracking-tight">
           {greeting}, {firstName}
         </h1>
       </div>
 
       {/* Hero balance */}
-      <div className="overflow-hidden rounded-2xl bg-ink p-6 text-bg shadow-[var(--shadow-float)]">
+      <div className="overflow-hidden rounded-2xl bg-ink p-5 text-bg shadow-[var(--shadow-float)] sm:p-6">
         <p className="text-xs font-medium uppercase tracking-wider text-bg/60">
           Family Units
         </p>
-        <p className="mt-1 font-display text-5xl font-semibold tracking-tight tabular-nums">
+        <p className="mt-1 break-words font-display text-4xl font-semibold leading-tight tracking-tight tabular-nums sm:text-5xl">
           {(totalUnits + totalVault).toLocaleString()}
         </p>
-        <p className="mt-1 text-sm text-bg/70">
+        <p className="mt-1 text-sm leading-snug text-bg/70">
           {totalUnits.toLocaleString()} spendable · {totalVault.toLocaleString()} in vault
           {kidCount > 0 ? ` · across ${kidCount} ${kidCount === 1 ? "child" : "children"}` : ""}
         </p>
       </div>
 
       {/* Quick actions */}
-      <div className="grid grid-cols-4 gap-2">
+      <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
         {quickActions.map(({ icon: Icon, label, badge, action }) => (
           <button
             key={label}
             type="button"
             onClick={action}
-            className="group flex flex-col items-center gap-2 py-2"
+            className="group flex min-w-0 flex-col items-center gap-2 px-0.5 py-2"
           >
-            <span className="relative grid size-14 place-items-center rounded-full bg-accent-soft text-accent transition-transform group-active:scale-95">
+            <span className="relative grid size-12 shrink-0 place-items-center rounded-full bg-accent-soft text-accent transition-transform group-active:scale-95 sm:size-14">
               <Icon className="size-6" strokeWidth={1.8} />
               {badge != null ? (
                 <span className="absolute -right-1 -top-1 grid size-6 min-w-6 place-items-center rounded-full bg-danger px-1 text-[11px] font-bold text-white">
@@ -680,18 +681,18 @@ export function Dashboard({
                 </span>
               ) : null}
             </span>
-            <span className="text-xs font-medium">{label}</span>
+            <span className="max-w-full text-center text-xs font-medium leading-tight">{label}</span>
           </button>
         ))}
       </div>
 
       {/* Up next */}
       {steps.length > 0 ? (
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-base">Up next</CardTitle>
-              <CardHint className="mt-0.5">Get the most out of PillarPath</CardHint>
+        <Card className="p-4 sm:p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <CardTitle className="text-base leading-snug">Up next</CardTitle>
+              <CardHint className="mt-0.5 leading-snug">Get the most out of PillarPath</CardHint>
             </div>
             <Badge tone="accent">
               {steps.length} left
@@ -705,14 +706,14 @@ export function Dashboard({
                   onClick={step.action}
                   className="min-w-0 flex-1 text-left"
                 >
-                  <p className="text-sm font-semibold">{step.title}</p>
-                  <p className="text-xs text-muted">{step.text}</p>
+                  <p className="break-words text-sm font-semibold leading-snug">{step.title}</p>
+                  <p className="break-words text-xs leading-snug text-muted">{step.text}</p>
                 </button>
                 <button
                   type="button"
                   aria-label="Dismiss"
                   onClick={() => setDismissedSteps((d) => [...d, step.id])}
-                  className="grid size-8 shrink-0 place-items-center rounded-full text-muted hover:bg-surface-2"
+                  className="grid size-9 shrink-0 place-items-center rounded-full text-muted hover:bg-surface-2"
                 >
                   <X className="size-4" />
                 </button>
@@ -727,14 +728,14 @@ export function Dashboard({
         <button
           type="button"
           onClick={() => onNavigate("goals")}
-          className="flex w-full items-center gap-4 rounded-2xl border border-border bg-surface p-5 text-left transition-[transform,border-color] hover:-translate-y-0.5 hover:border-accent/40"
+          className="flex w-full min-w-0 items-center gap-3 rounded-2xl border border-border bg-surface p-4 text-left transition-[transform,border-color] hover:-translate-y-0.5 hover:border-accent/40 sm:gap-4 sm:p-5"
         >
           <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-violet-500/15 text-violet-400">
             <PiggyBank className="size-6" strokeWidth={1.8} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block font-semibold">Savings goals</span>
-            <span className="block truncate text-sm text-muted">
+            <span className="block break-words font-semibold leading-snug">Savings goals</span>
+            <span className="block break-words text-sm leading-snug text-muted">
               Set a goal, save Units together, celebrate
             </span>
           </span>
@@ -743,14 +744,14 @@ export function Dashboard({
         <button
           type="button"
           onClick={() => goLedger("vault")}
-          className="flex w-full items-center gap-4 rounded-2xl border border-border bg-surface p-5 text-left transition-[transform,border-color] hover:-translate-y-0.5 hover:border-accent/40"
+          className="flex w-full min-w-0 items-center gap-3 rounded-2xl border border-border bg-surface p-4 text-left transition-[transform,border-color] hover:-translate-y-0.5 hover:border-accent/40 sm:gap-4 sm:p-5"
         >
           <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-accent-soft text-accent">
             <Landmark className="size-6" strokeWidth={1.8} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block font-semibold">Savings vault</span>
-            <span className="block truncate text-sm text-muted">
+            <span className="block break-words font-semibold leading-snug">Savings vault</span>
+            <span className="block break-words text-sm leading-snug text-muted">
               {totalVault.toLocaleString()} Units growing · 5% APY
             </span>
           </span>
@@ -768,25 +769,25 @@ export function Dashboard({
               type="button"
               onClick={() => setOpenTool((t) => (t === id ? null : id))}
               className={cn(
-                "rounded-2xl border p-4 text-left transition-[transform,border-color] hover:-translate-y-0.5",
+                "min-w-0 rounded-2xl border p-4 text-left transition-[transform,border-color] hover:-translate-y-0.5",
                 openTool === id
                   ? "border-accent/60 bg-accent-soft/50"
                   : "border-border bg-surface hover:border-accent/40",
               )}
             >
               <Icon className="size-5 text-accent" strokeWidth={1.8} />
-              <p className="mt-3 text-sm font-semibold">{title}</p>
-              <p className="mt-0.5 text-xs text-muted">{text}</p>
+              <p className="mt-3 break-words text-sm font-semibold leading-snug">{title}</p>
+              <p className="mt-0.5 break-words text-xs leading-snug text-muted">{text}</p>
             </button>
           ))}
           <button
             type="button"
             onClick={() => onNavigate("store")}
-            className="rounded-2xl border border-border bg-surface p-4 text-left transition-[transform,border-color] hover:-translate-y-0.5 hover:border-accent/40"
+            className="min-w-0 rounded-2xl border border-border bg-surface p-4 text-left transition-[transform,border-color] hover:-translate-y-0.5 hover:border-accent/40"
           >
             <ShoppingBag className="size-5 text-accent" strokeWidth={1.8} />
-            <p className="mt-3 text-sm font-semibold">Store</p>
-            <p className="mt-0.5 text-xs text-muted">Kid-safe shelves</p>
+            <p className="mt-3 break-words text-sm font-semibold leading-snug">Store</p>
+            <p className="mt-0.5 break-words text-xs leading-snug text-muted">Kid-safe shelves</p>
           </button>
         </div>
         {openTool === "insights" ? (
@@ -804,13 +805,13 @@ export function Dashboard({
 
       {/* Children at a glance */}
       {kidCount > 0 ? (
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-base">Children</CardTitle>
+        <Card className="p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-3">
+            <CardTitle className="min-w-0 text-base leading-snug">Children</CardTitle>
             <button
               type="button"
               onClick={() => onNavigate("family")}
-              className="text-sm font-semibold text-accent"
+              className="shrink-0 whitespace-nowrap text-sm font-semibold text-accent"
             >
               Manage
             </button>
@@ -818,12 +819,12 @@ export function Dashboard({
           <div className="mt-3 space-y-3">
             {data.children.map((child) => (
               <div key={child.id} className="rounded-2xl bg-surface-2 p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="font-semibold">{child.name}</p>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="break-words font-semibold leading-snug">{child.name}</p>
                     <p className="text-xs text-muted">Age {child.age ?? "—"}</p>
                   </div>
-                  <span className="font-mono text-sm text-accent tabular-nums">
+                  <span className="shrink-0 whitespace-nowrap font-mono text-sm text-accent tabular-nums">
                     {(child.units ?? 0).toLocaleString()} U
                   </span>
                 </div>
@@ -860,14 +861,14 @@ export function Dashboard({
               key={title}
               type="button"
               onClick={action}
-              className="flex w-full items-center gap-4 px-5 py-4 text-left hover:bg-surface-2/60"
+              className="flex w-full min-w-0 items-center gap-3 px-4 py-4 text-left hover:bg-surface-2/60 sm:gap-4 sm:px-5"
             >
               <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-2 text-accent">
                 <Icon className="size-5" strokeWidth={1.8} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold">{title}</span>
-                <span className="block truncate text-xs text-muted">{text}</span>
+                <span className="block break-words text-sm font-semibold leading-snug">{title}</span>
+                <span className="block break-words text-xs leading-snug text-muted">{text}</span>
               </span>
               {badge ? (
                 <Badge tone="accent">{badge}</Badge>

@@ -115,10 +115,45 @@ const teacherNav: Array<[TeacherSection, string, typeof Home]> = (
 
 type Role = "parent" | "child" | "teacher";
 
+/**
+ * Launch intro plays ONCE per app launch. It must never replay when the
+ * shell remounts (session refetch) or the WebView reloads mid-session —
+ * King's 2026-12-13 recording showed Loading -> splash -> intro video
+ * interrupting the dashboard. A module flag covers remounts in this JS
+ * lifetime; a timestamped sessionStorage marker covers full reloads.
+ * The marker expires so a genuinely later launch still gets its intro.
+ */
+let launchSplashShown = false;
+const LAUNCH_SPLASH_KEY = "pp:launch-splash-shown-at";
+const LAUNCH_SPLASH_TTL_MS = 30 * 60 * 1000;
+function launchSplashAlreadyShown(): boolean {
+  if (launchSplashShown) return true;
+  if (typeof window === "undefined") return false;
+  try {
+    const at = Number(window.sessionStorage.getItem(LAUNCH_SPLASH_KEY) ?? 0);
+    if (at && Date.now() - at < LAUNCH_SPLASH_TTL_MS) {
+      launchSplashShown = true;
+      return true;
+    }
+  } catch {
+    /* storage unavailable — module flag still guards remounts */
+  }
+  return false;
+}
+function markLaunchSplashShown() {
+  launchSplashShown = true;
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(LAUNCH_SPLASH_KEY, String(Date.now()));
+  } catch {
+    /* ignore */
+  }
+}
+
 export function PillarpathApp({ initialRole }: { initialRole?: "parent" | "teacher" | "admin" }) {
   const user = useCurrentUser();
   const [data, setData] = useState<AppData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   // Workspace role comes from the DB-fresh `initialRole` handed down by
   // RoleGate — never a hardcoded default. ("admin" has no separate app
   // shell; admins land in the parent workspace.)
@@ -141,7 +176,13 @@ export function PillarpathApp({ initialRole }: { initialRole?: "parent" | "teach
   /** Fresh server-side admin check (DB truth, never the possibly-stale session). */
   const [societyAdmin, setSocietyAdmin] = useState<boolean | null>(null);
   /** Branded splashes: cinematic pillar on launch, World tour on kids' entrance. */
-  const [splash, setSplash] = useState<"launch" | "kids" | null>("launch");
+  const [splash, setSplash] = useState<"launch" | "kids" | null>(() =>
+    launchSplashAlreadyShown() ? null : "launch",
+  );
+
+  useEffect(() => {
+    if (splash === "launch") markLaunchSplashShown();
+  }, [splash]);
 
   useEffect(() => {
     if (!moreOpen || societyAdmin !== null || !user || user.isDevFallback) return;
@@ -285,7 +326,10 @@ export function PillarpathApp({ initialRole }: { initialRole?: "parent" | "teach
     };
   }, [user, locationKey]);
 
-  if (loading || !data || !user) {
+  // Full-screen Loading is for the FIRST load only. A later refresh()
+  // (cart, settings, orders…) keeps the dashboard on screen — blanking
+  // it read as the app restarting mid-session.
+  if (!data || !user) {
     return (
       <div className="grid min-h-dvh place-items-center bg-bg text-ink">
         <div className="text-center">
@@ -403,15 +447,18 @@ export function PillarpathApp({ initialRole }: { initialRole?: "parent" | "teach
         : teacherNavLabels[teacherSection];
 
   return (
-    <div className={cn("min-h-dvh bg-bg text-ink", role === "child" ? "theme-child" : role === "teacher" ? "theme-teacher" : "theme-parent")}>
+    <div className={cn("min-h-dvh max-w-full overflow-x-clip bg-bg text-ink", role === "child" ? "theme-child" : role === "teacher" ? "theme-teacher" : "theme-parent")}>
       {splash && (
         <SplashScreen
           key={splash}
           src={splash === "launch" ? "/splash-launch.mp4" : "/splash-kids.mp4"}
-          onDone={() => setSplash(null)}
+          onDone={() => {
+            if (splash === "launch") markLaunchSplashShown();
+            setSplash(null);
+          }}
         />
       )}
-      <div className="mx-auto min-h-dvh max-w-[1500px] lg:grid lg:grid-cols-[240px_1fr]">
+      <div className="mx-auto min-h-dvh w-full max-w-[1500px] lg:grid lg:grid-cols-[240px_minmax(0,1fr)]">
         <aside className="hidden border-r border-border bg-surface/80 p-4 lg:flex lg:flex-col">
           <div className="mb-8 flex items-center gap-3 px-2">
             <PillarMark />
@@ -492,11 +539,11 @@ export function PillarpathApp({ initialRole }: { initialRole?: "parent" | "teach
         </aside>
 
         <div className="min-w-0">
-          <header className="sticky top-0 z-30 border-b border-border bg-bg/90 px-4 py-3 backdrop-blur-xl sm:px-6 lg:px-8">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3 lg:hidden">
+          <header className="sticky top-0 z-30 max-w-full border-b border-border bg-bg/90 px-3 py-3 backdrop-blur-xl sm:px-6 lg:px-8">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+              <div className="flex min-w-0 shrink-0 items-center gap-2 lg:hidden">
                 <PillarMark />
-                <span className="font-display text-xl font-semibold">Pillarpath</span>
+                <span className="hidden font-display text-xl font-semibold min-[430px]:inline">Pillarpath</span>
               </div>
               <div className="hidden lg:block">
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent">
@@ -508,14 +555,14 @@ export function PillarpathApp({ initialRole }: { initialRole?: "parent" | "teach
                 </p>
                 <h1 className="font-display text-xl font-semibold">{title}</h1>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2">
                 {role !== "child" && (
                   <button
                     type="button"
                     onClick={() => navigate(role === "teacher" ? "messages" : "teachers")}
                     aria-label="Messages inbox"
                     className={cn(
-                      "relative grid size-11 place-items-center rounded-xl border border-border bg-surface",
+                      "relative grid size-10 shrink-0 place-items-center rounded-xl border border-border bg-surface sm:size-11",
                       unreadMsgs > 0 ? "text-accent" : "text-muted hover:text-ink",
                     )}
                   >
@@ -527,13 +574,13 @@ export function PillarpathApp({ initialRole }: { initialRole?: "parent" | "teach
                     )}
                   </button>
                 )}
-                <div className="flex items-center gap-0.5 rounded-xl border border-border bg-surface p-1">
+                <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-border bg-surface p-1">
                   <button
                     type="button"
                     onClick={goBack}
                     disabled={!canGoBack}
                     aria-label="Go back"
-                    className="grid size-9 place-items-center rounded-lg text-muted transition hover:text-ink disabled:opacity-30"
+                    className="grid size-8 shrink-0 place-items-center rounded-lg text-muted transition hover:text-ink disabled:opacity-30 sm:size-9"
                   >
                     <ChevronLeft className="size-5" />
                   </button>
@@ -542,7 +589,7 @@ export function PillarpathApp({ initialRole }: { initialRole?: "parent" | "teach
                     onClick={goForward}
                     disabled={!canGoForward}
                     aria-label="Go forward"
-                    className="grid size-9 place-items-center rounded-lg text-muted transition hover:text-ink disabled:opacity-30"
+                    className="grid size-8 shrink-0 place-items-center rounded-lg text-muted transition hover:text-ink disabled:opacity-30 sm:size-9"
                   >
                     <ChevronRight className="size-5" />
                   </button>
@@ -550,7 +597,7 @@ export function PillarpathApp({ initialRole }: { initialRole?: "parent" | "teach
                 <button
                   type="button"
                   onClick={() => setBasketOpen(true)}
-                  className="relative grid size-11 place-items-center rounded-xl border border-border bg-surface text-muted hover:text-ink"
+                  className="relative grid size-10 shrink-0 place-items-center rounded-xl border border-border bg-surface text-muted hover:text-ink sm:size-11"
                   aria-label="Open basket"
                 >
                   <ShoppingBag className="size-5" />
@@ -560,14 +607,14 @@ export function PillarpathApp({ initialRole }: { initialRole?: "parent" | "teach
                     </span>
                   ) : null}
                 </button>
-                <div className="rounded-xl border border-border bg-surface px-3 py-2">
+                <div className="min-w-0 rounded-xl border border-border bg-surface px-2.5 py-2 sm:px-3">
                   <UserButton />
                 </div>
               </div>
             </div>
           </header>
 
-          <main className="overflow-x-clip px-4 py-5 pb-28 sm:px-6 lg:px-8 lg:py-8">
+          <main className="w-full min-w-0 max-w-full overflow-x-clip px-3 py-5 pb-28 sm:px-6 lg:px-8 lg:py-8">
             {role === "parent" ? (
               <ParentWorkspace
                 data={data}
@@ -599,7 +646,7 @@ export function PillarpathApp({ initialRole }: { initialRole?: "parent" | "teach
               type="button"
               onClick={() => navigate(id)}
               className={cn(
-                "flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-semibold",
+                "flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-0.5 text-center text-[10px] font-semibold leading-tight",
                 activeSection === id ? "bg-accent-soft text-accent" : "text-muted",
               )}
             >
@@ -612,7 +659,7 @@ export function PillarpathApp({ initialRole }: { initialRole?: "parent" | "teach
               type="button"
               onClick={() => setMoreOpen(true)}
               className={cn(
-                "flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-semibold",
+                "flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-0.5 text-center text-[10px] font-semibold leading-tight",
                 moreOpen ||
                   (role === "parent"
                     ? (

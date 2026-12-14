@@ -728,7 +728,7 @@ export const retryCjFulfillment = createServerFn({ method: "POST" })
     }
     // Reuse the fulfillment module's submission logic via dynamic import
     // to avoid a hard dependency cycle.
-    const { retryFulfillmentSubmission } = await import("@/lib/fulfillment-server");
+    const { retryFulfillmentSubmission } = await import("@/lib/services/fulfillment.service.server");
     const result = await retryFulfillmentSubmission(data.orderId);
     await audit(context.userId, "corporate.cj.retry", String(data.orderId), { ok: result.ok });
     return result;

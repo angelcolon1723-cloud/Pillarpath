@@ -24,6 +24,7 @@ import {
   unpublishFromStorefront,
   type StockItem,
 } from "@/lib/suppliers/publish";
+import { getSocietyStatusForUser } from "@/lib/services/society-status.service.server";
 
 async function audit(adminUserId: string, action: string, target?: string, meta: Record<string, unknown> = {}) {
   const sql = await getSql();
@@ -40,19 +41,7 @@ export interface SocietyStatus {
 
 export const getSocietyStatus = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
-  .handler(async ({ context }): Promise<SocietyStatus> => {
-    const sql = await getSql();
-    const rows = await sql<{ role: string | null }>`
-      select role from "user" where id = ${context.userId}`;
-    const role = rows[0]?.role;
-    const adminRows = await sql<{ n: string }>`
-      select count(*)::text as n from "user" where role = 'admin'`;
-    return {
-      signedIn: true,
-      isAdmin: role === "admin",
-      adminExists: Number(adminRows[0]?.n ?? "0") > 0,
-    };
-  });
+  .handler(async ({ context }) => getSocietyStatusForUser(context.userId));
 
 export const claimSocietyAdmin = createServerFn({ method: "POST" })
   .middleware([authMiddleware])

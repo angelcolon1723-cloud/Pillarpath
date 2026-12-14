@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SocietyRouteImport } from './routes/society'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as AuthAppCookieRouteImport } from './routes/auth/app-cookie'
@@ -20,6 +21,7 @@ import { Route as AuthAppStartRouteImport } from './routes/auth/app-start'
 import { Route as CheckoutSuccessRouteImport } from './routes/checkout/success'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiCronSyncStockRouteImport } from './routes/api/cron/sync-stock'
+import { Route as ApiNativeSplatRouteImport } from './routes/api/native/$'
 import { Route as ApiWebhooksDropshipRouteImport } from './routes/api/webhooks/dropship'
 import { Route as ApiWebhooksStripeRouteImport } from './routes/api/webhooks/stripe'
 
@@ -36,6 +38,11 @@ const LoginRoute = LoginRouteImport.update({
 const PrivacyRoute = PrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SocietyRoute = SocietyRouteImport.update({
@@ -78,6 +85,11 @@ const ApiCronSyncStockRoute = ApiCronSyncStockRouteImport.update({
   path: '/api/cron/sync-stock',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiNativeSplatRoute = ApiNativeSplatRouteImport.update({
+  id: '/api/native/$',
+  path: '/api/native/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiWebhooksDropshipRoute = ApiWebhooksDropshipRouteImport.update({
   id: '/api/webhooks/dropship',
   path: '/api/webhooks/dropship',
@@ -93,6 +105,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/privacy': typeof PrivacyRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/society': typeof SocietyRoute
   '/terms': typeof TermsRoute
   '/auth/app-cookie': typeof AuthAppCookieRoute
@@ -101,6 +114,7 @@ export interface FileRoutesByFullPath {
   '/checkout/success': typeof CheckoutSuccessRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cron/sync-stock': typeof ApiCronSyncStockRoute
+  '/api/native/$': typeof ApiNativeSplatRoute
   '/api/webhooks/dropship': typeof ApiWebhooksDropshipRoute
   '/api/webhooks/stripe': typeof ApiWebhooksStripeRoute
 }
@@ -108,6 +122,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/privacy': typeof PrivacyRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/society': typeof SocietyRoute
   '/terms': typeof TermsRoute
   '/auth/app-cookie': typeof AuthAppCookieRoute
@@ -116,6 +131,7 @@ export interface FileRoutesByTo {
   '/checkout/success': typeof CheckoutSuccessRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cron/sync-stock': typeof ApiCronSyncStockRoute
+  '/api/native/$': typeof ApiNativeSplatRoute
   '/api/webhooks/dropship': typeof ApiWebhooksDropshipRoute
   '/api/webhooks/stripe': typeof ApiWebhooksStripeRoute
 }
@@ -124,6 +140,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/privacy': typeof PrivacyRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/society': typeof SocietyRoute
   '/terms': typeof TermsRoute
   '/auth/app-cookie': typeof AuthAppCookieRoute
@@ -132,6 +149,7 @@ export interface FileRoutesById {
   '/checkout/success': typeof CheckoutSuccessRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cron/sync-stock': typeof ApiCronSyncStockRoute
+  '/api/native/$': typeof ApiNativeSplatRoute
   '/api/webhooks/dropship': typeof ApiWebhooksDropshipRoute
   '/api/webhooks/stripe': typeof ApiWebhooksStripeRoute
 }
@@ -141,6 +159,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/privacy'
+    | '/reset-password'
     | '/society'
     | '/terms'
     | '/auth/app-cookie'
@@ -149,6 +168,7 @@ export interface FileRouteTypes {
     | '/checkout/success'
     | '/api/auth/$'
     | '/api/cron/sync-stock'
+    | '/api/native/$'
     | '/api/webhooks/dropship'
     | '/api/webhooks/stripe'
   fileRoutesByTo: FileRoutesByTo
@@ -156,6 +176,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/privacy'
+    | '/reset-password'
     | '/society'
     | '/terms'
     | '/auth/app-cookie'
@@ -164,6 +185,7 @@ export interface FileRouteTypes {
     | '/checkout/success'
     | '/api/auth/$'
     | '/api/cron/sync-stock'
+    | '/api/native/$'
     | '/api/webhooks/dropship'
     | '/api/webhooks/stripe'
   id:
@@ -171,6 +193,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/privacy'
+    | '/reset-password'
     | '/society'
     | '/terms'
     | '/auth/app-cookie'
@@ -179,6 +202,7 @@ export interface FileRouteTypes {
     | '/checkout/success'
     | '/api/auth/$'
     | '/api/cron/sync-stock'
+    | '/api/native/$'
     | '/api/webhooks/dropship'
     | '/api/webhooks/stripe'
   fileRoutesById: FileRoutesById
@@ -187,6 +211,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   LoginRoute: typeof LoginRoute
   PrivacyRoute: typeof PrivacyRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
   SocietyRoute: typeof SocietyRoute
   TermsRoute: typeof TermsRoute
   AuthAppCookieRoute: typeof AuthAppCookieRoute
@@ -195,6 +220,7 @@ export interface RootRouteChildren {
   CheckoutSuccessRoute: typeof CheckoutSuccessRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiCronSyncStockRoute: typeof ApiCronSyncStockRoute
+  ApiNativeSplatRoute: typeof ApiNativeSplatRoute
   ApiWebhooksDropshipRoute: typeof ApiWebhooksDropshipRoute
   ApiWebhooksStripeRoute: typeof ApiWebhooksStripeRoute
 }
@@ -220,6 +246,13 @@ declare module '@tanstack/react-router' {
       path: '/privacy'
       fullPath: '/privacy'
       preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/society': {
@@ -278,6 +311,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCronSyncStockRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/native/$': {
+      id: '/api/native/$'
+      path: '/api/native/$'
+      fullPath: '/api/native/$'
+      preLoaderRoute: typeof ApiNativeSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/webhooks/dropship': {
       id: '/api/webhooks/dropship'
       path: '/api/webhooks/dropship'
@@ -299,6 +339,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   LoginRoute: LoginRoute,
   PrivacyRoute: PrivacyRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
   SocietyRoute: SocietyRoute,
   TermsRoute: TermsRoute,
   AuthAppCookieRoute: AuthAppCookieRoute,
@@ -307,6 +348,7 @@ const rootRouteChildren: RootRouteChildren = {
   CheckoutSuccessRoute: CheckoutSuccessRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiCronSyncStockRoute: ApiCronSyncStockRoute,
+  ApiNativeSplatRoute: ApiNativeSplatRoute,
   ApiWebhooksDropshipRoute: ApiWebhooksDropshipRoute,
   ApiWebhooksStripeRoute: ApiWebhooksStripeRoute,
 }

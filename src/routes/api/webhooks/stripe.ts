@@ -30,7 +30,7 @@ export const Route = createFileRoute("/api/webhooks/stripe")({
           await sql`update orders set status = 'paid' where id = ${Number(orderId)}`;
           await sql`update fulfillments set status = 'queued', updated_at = now() where order_id = ${Number(orderId)}`;
           try {
-            const { submitPaidOrderFulfillment } = await import("@/lib/fulfillment-server");
+            const { submitPaidOrderFulfillment } = await import("@/lib/services/fulfillment.service.server");
             await submitPaidOrderFulfillment(Number(orderId));
           } catch { await sql`update fulfillments set status = 'error', updated_at = now() where order_id = ${Number(orderId)}`; }
         }

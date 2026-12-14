@@ -1,0 +1,1 @@
+{"name":"pillarpath-native-app","private":true,"scripts":{"build":"vite build","dev":"vite --host 127.0.0.1 --port 5174","preview":"vite preview --host 127.0.0.1 --port 5175","typecheck":"tsc --noEmit -p tsconfig.json"},"type":"module"}

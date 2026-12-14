@@ -47,14 +47,20 @@ export const Route = createFileRoute("/auth/app-cookie")({
         const rawDest = url.searchParams.get("dest") ?? "/";
         const dest =
           rawDest.startsWith("/") && !rawDest.startsWith("//") ? rawDest : "/";
-        if (!token) return page("/login?error=sign_in_failed", null);
+        if (!token) return page("/login?error=app_handoff_no_token", null);
         try {
           const session = await auth.api.getSession({
             headers: new Headers({ authorization: `Bearer ${token}` }),
           });
-          if (!session?.user) return page("/login?error=sign_in_failed", null);
-        } catch {
-          return page("/login?error=sign_in_failed", null);
+          if (!session?.user) {
+            console.error("[auth] app-cookie: bearer token did not resolve to a session");
+            return page("/login?error=app_handoff_session_invalid", null);
+          }
+        } catch (err) {
+          console.error("[auth] app-cookie: session validation threw", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return page("/login?error=app_handoff_session_invalid", null);
         }
         // The token IS the signed session-cookie value (the bearer plugin
         // verifies its signature), so transplant it verbatim. Attributes

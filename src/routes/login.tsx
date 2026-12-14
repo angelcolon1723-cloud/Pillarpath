@@ -74,6 +74,13 @@ function OAuthErrorBanner() {
       "That Google account isn't linked to a PillarPath account yet.",
     state_mismatch:
       "Your sign-in didn't finish on Google's side — tap your sign-in button once to try again.",
+    sign_in_failed: "Sign-in didn't complete — please try again.",
+    app_handoff_failed:
+      "Google signed you in, but the app couldn't finish the return handoff — please try again, or use email sign-in below.",
+    app_handoff_no_token:
+      "Google signed you in, but no session came back to the app — please try again, or use email sign-in below.",
+    app_handoff_session_invalid:
+      "Google signed you in, but the session didn't stick in the app — please try again, or use email sign-in below.",
   };
   return (
     <div
@@ -292,7 +299,8 @@ function OtpForm({ autoSend }: { autoSend?: boolean }) {
 
 function LoginForm() {
   const navigate = useNavigate();
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [mode, setMode] = useState<"signin" | "signup" | "forgot">("signin");
+  const [resetSent, setResetSent] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -342,6 +350,16 @@ function LoginForm() {
     event.preventDefault();
     setBusy(true);
     try {
+      if (mode === "forgot") {
+        const result = await authClient.requestPasswordReset({
+          email: email.trim(),
+          redirectTo: `${window.location.origin}/reset-password`,
+        });
+        if (result.error) throw new Error(result.error.message);
+        setResetSent(true);
+        setBusy(false);
+        return;
+      }
       // Trim: mobile autofill often sneaks in trailing spaces, which fail
       // email validation and look like a broken signup form.
       const cleanEmail = email.trim();
@@ -446,10 +464,12 @@ function LoginForm() {
               <span className="text-sm font-semibold">Secure family account</span>
             </div>
             <h2 className="font-display text-3xl font-semibold">
-              {mode === "signin" ? "Welcome back" : "Create your account"}
+              {mode === "signin" ? "Welcome back" : mode === "forgot" ? "Reset your password" : "Create your account"}
             </h2>
             <p className="mt-1 text-sm text-muted">
-              Use your account to keep family data and orders synced.
+              {mode === "forgot"
+                ? "Enter your account email and we'll send you a link to set a new password. Google-only accounts can set a password this way too."
+                : "Use your account to keep family data and orders synced."}
             </p>
           </div>
           <OAuthErrorBanner />
@@ -470,6 +490,7 @@ function LoginForm() {
                 onChange={(e) => setEmail(e.target.value)}
                 required
               />
+              {mode !== "forgot" ? (
               <Input
                 type="password"
                 placeholder="Password"
@@ -478,6 +499,7 @@ function LoginForm() {
                 minLength={8}
                 required
               />
+              ) : null}
               {mode === "signup" ? (
                 <Input
                   type="password"
@@ -493,10 +515,32 @@ function LoginForm() {
                   ? "Working…"
                   : mode === "signin"
                     ? "Sign in"
-                    : "Create account"}
+                    : mode === "forgot"
+                      ? "Send reset link"
+                      : "Create account"}
                 <ArrowRight className="size-4" />
               </Button>
             </form>
+          ) : null}
+          {mode === "forgot" && resetSent ? (
+            <p className="mt-4 rounded-2xl border border-border bg-bg p-4 text-sm text-muted" role="status">
+              If an account exists for that email, a reset link is on its way.
+              It expires in 1 hour. If nothing arrives in a few minutes, check
+              spam — and if it still isn't there, sign in with Google or
+              contact support, because the email may not have been delivered.
+            </p>
+          ) : null}
+          {mode === "signin" && emailAndPasswordEnabled ? (
+            <button
+              type="button"
+              className="mt-4 min-h-11 w-full text-sm text-muted underline-offset-4 hover:text-ink hover:underline"
+              onClick={() => {
+                setResetSent(false);
+                setMode("forgot");
+              }}
+            >
+              Forgot your password?
+            </button>
           ) : null}
           {providers !== null && providers.length > 0 ? (
             <>

@@ -115,8 +115,11 @@ async function readRoleFacts(userId: string): Promise<UserRoleRow> {
  * `{ kind: "child", … }` — a device is either in kid mode or full-session
  * mode, never both.
  */
-export async function requireIdentity(bearerToken?: string): Promise<Identity> {
-  const userId = await requireUserId(bearerToken);
+export async function requireIdentity(
+  bearerToken?: string,
+  opts?: { requestHeaders?: Headers },
+): Promise<Identity> {
+  const userId = await requireUserId(bearerToken, opts);
   const facts = await readRoleFacts(userId);
   const role: AccountRole = VALID_ROLES.includes(facts.role as AccountRole)
     ? (facts.role as AccountRole)
@@ -149,13 +152,14 @@ export async function needsRoleChoice(bearerToken?: string): Promise<boolean> {
  */
 export async function getSessionUser(
   bearerToken?: string,
+  requestHeaders?: Headers,
 ): Promise<VerifiedUser | null> {
   if (!authConfigured && !gateIdentityEnabled()) return null;
-  const request = getRequest();
-  if (!request) return null;
-  let headers = request.headers;
+  // Explicit headers (native API route) win over the ALS request context.
+  let headers = requestHeaders ?? getRequest()?.headers;
+  if (!headers) return null;
   if (bearerToken) {
-    headers = new Headers(request.headers);
+    headers = new Headers(headers);
     headers.set("Authorization", `Bearer ${bearerToken}`);
   }
   const session = await auth.api.getSession({ headers });
@@ -199,7 +203,7 @@ async function isLoginOtpRequired(userId: string): Promise<boolean> {
  */
 export async function requireUserId(
   bearerToken?: string,
-  opts?: { skipOtpCheck?: boolean },
+  opts?: { skipOtpCheck?: boolean; requestHeaders?: Headers },
 ): Promise<string> {
   if (!authConfigured && !gateIdentityEnabled()) {
     if (databaseConfigured) {
@@ -210,7 +214,7 @@ export async function requireUserId(
     }
     return DEV_USER_ID;
   }
-  const user = await getSessionUser(bearerToken);
+  const user = await getSessionUser(bearerToken, opts?.requestHeaders);
   if (!user) throw new UnauthorizedError();
   if (!opts?.skipOtpCheck && (await isLoginOtpRequired(user.id))) {
     throw new OtpRequiredError();

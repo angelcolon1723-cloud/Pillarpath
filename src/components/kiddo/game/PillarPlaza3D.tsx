@@ -1,3 +1,4 @@
+import { adventures } from "./adventures";
 import { useEffect, useRef, useState } from "react";
 import { useLedger } from "@/store/ledger";
 import { rankForScore, societyScore } from "@/components/kiddo/world/WorldMap";
@@ -84,6 +85,9 @@ interface PlazaApi {
 function makeSfx() {
   let ctx: AudioContext | null = null;
   let muted = false;
+  let volume = 0.65, haptics = false;
+  let master: GainNode | null = null;
+  let unlocked = false;
   const ac = (): AudioContext | null => {
     if (!ctx) {
       try {
@@ -92,11 +96,12 @@ function makeSfx() {
         return null;
       }
     }
-    if (ctx && ctx.state === "suspended") void ctx.resume();
+    if (ctx && !master) { master = ctx.createGain(); master.gain.value = 0; master.connect(ctx.destination); }
+    if (ctx && unlocked && ctx.state === "suspended") void ctx.resume().catch(() => {});
     return ctx;
   };
   const tone = (f: number, delay = 0, dur = 0.15, type: OscillatorType = "sine", vol = 0.12) => {
-    if (muted) return;
+    if (muted || !unlocked || document.hidden) return;
     const c = ac();
     if (!c) return;
     const o = c.createOscillator();
@@ -108,12 +113,12 @@ function makeSfx() {
     g.gain.exponentialRampToValueAtTime(vol, now + 0.02);
     g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
     o.connect(g);
-    g.connect(c.destination);
+    g.connect(master!);
     o.start(now);
     o.stop(now + dur + 0.05);
   };
   const buzz = (p: number | number[]) => {
-    if (muted) return;
+    if (muted || !haptics || document.hidden) return;
     try {
       (navigator as any).vibrate?.(p);
     } catch {
@@ -125,11 +130,21 @@ function makeSfx() {
   const amb: any[] = [];
   return {
     unlock() {
-      ac();
+      unlocked = true; ac();
+      if (master) master.gain.value = muted || document.hidden ? 0 : volume;
     },
     setMuted(m: boolean) {
       muted = m;
+      if (master) master.gain.value = muted || document.hidden || !unlocked ? 0 : volume;
+      if (muted) navigator.vibrate?.(0);
     },
+    settings(v: number, h: boolean) {
+      volume = Math.max(0, Math.min(1, v)); haptics = h;
+      if (master) master.gain.value = muted || document.hidden || !unlocked ? 0 : volume;
+      if (!haptics) navigator.vibrate?.(0);
+    },
+    step() { tone(95 + Math.random()*35, 0, 0.09, "triangle", 0.035); },
+    rail() { tone(55, 0, 0.45, "sine", 0.025); },
     buzz,
     click() {
       tone(620, 0, 0.07, "triangle", 0.07);
@@ -167,6 +182,7 @@ function makeSfx() {
       tone(880, 0.09, 0.18, "sine", 0.1);
     },
     bird(pan: number) {
+      if (muted || !unlocked) return;
       const c = ac();
       if (!c) return;
       try {
@@ -184,9 +200,9 @@ function makeSfx() {
           const p = c.createStereoPanner();
           p.pan.value = Math.max(-1, Math.min(1, pan));
           g.connect(p);
-          p.connect(c.destination);
+          p.connect(master!);
         } else {
-          g.connect(c.destination);
+          g.connect(master!);
         }
         o.start(t0);
         o.stop(t0 + 0.25);
@@ -219,9 +235,9 @@ function makeSfx() {
           f.connect(g);
           if (pan) {
             g.connect(pan);
-            pan.connect(c.destination);
+            pan.connect(master!);
           } else {
-            g.connect(c.destination);
+            g.connect(master!);
           }
           src.start();
           amb.push({ src, gain: g, pan, x: s.x, z: s.z, kind: s.kind });
@@ -262,6 +278,8 @@ function makeSfx() {
         }
       });
       amb.length = 0;
+      if (ctx) void ctx.close().catch(() => {});
+      ctx = null; master = null;
     },
   };
 }
@@ -425,12 +443,17 @@ const NPCS = [
       { t: "A friend asks Sam for homework answers.", g: "Offer to study together instead.", b: "Just send the answers." },
     ] },
 ];
+const NPC_PERSONALITIES = [
+  { role: "Community artist", day: "I am gathering ideas for a community mural.", night: "I am reflecting on the kindness I saw today.", speed: 1.5 },
+  { role: "Adventure captain", day: "I am practicing fair play with my team.", night: "I am planning tomorrow's adventure.", speed: 2.1 },
+  { role: "Science explorer", day: "I am observing how the plaza changes in sunlight.", night: "I am recording observations of the night sky.", speed: 1.3 },
+];
 const R = 48;
 const GATE = 15;
 // Scoped to the signed-in account (see @/lib/account-scope): on a
 // shared device each account's plaza keeps its own local save; the
 // server copy stays per-child as before and still wins when newer.
-const SAVE_KEY = scopedStorageKey("pillar-plaza-3d");
+
 /** Kid-device pass token (issued by a parent from the dashboard). */
 const PASS_KEY = "pillar-plaza-pass-v1";
 // Local fallback caps — used only when the server is unreachable (offline).
@@ -449,7 +472,7 @@ function localCapConsume(key: string, limit: number): boolean {
     return false;
   }
 }
-const REWARD_KEY = scopedStorageKey("pillar-plaza-3d-rewards");
+
 const RANK_ORDER = ["Seedling", "Sprout", "Trailblazer", "Luminary", "Pillar"];
 const WISDOM = [
   "Wealth is what you don't see.",
@@ -476,6 +499,7 @@ const NPC_MEMORY: Record<string, { good: string; bad: string }> = {
 /* ---------------- Plaza CSS (cosmic PillarPath theme) ---------------- */
 const PLAZA_CSS = `
 .pp3d{position:absolute;inset:0;overflow:hidden;font-family:ui-rounded,system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+.pp3d-stick{position:absolute;left:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 100px);width:96px;height:96px;border-radius:50%;border:1px solid #b7e9ef88;background:#102a3b88;z-index:7;touch-action:none;display:none;box-shadow:inset 0 0 20px #0005}.pp3d-stick i{position:absolute;left:29px;top:29px;width:36px;height:36px;border-radius:50%;background:linear-gradient(145deg,#e0f7fa,#438fa5);box-shadow:0 3px 12px #0008;pointer-events:none}@media(pointer:coarse){.pp3d-stick{display:block}.pp3d .pp3d-movehint{bottom:calc(env(safe-area-inset-bottom,0px) + 205px);max-width:85%;white-space:normal;text-align:center}}
 .pp3d canvas{display:block;width:100%;height:100%}
 .pp3d-hud{position:absolute;left:8px;right:8px;top:calc(env(safe-area-inset-top,0px) + 8px);display:flex;flex-wrap:wrap;gap:6px;pointer-events:none;z-index:5;padding-right:100px;box-sizing:border-box}
 .pp3d-menubtn{border:1px solid #67e8f9aa !important;box-shadow:0 4px 18px #06b6d488}
@@ -547,11 +571,11 @@ interface PlazaHooks {
   liveEnabled: () => boolean | null;
   liveSync: (p: { x: number; z: number; face: number; action: string; live: boolean }) => Promise<{ liveEnabled: boolean; peers: PlazaLivePeer[] } | null>;
 }
-function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHooks): () => void {
+function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHooks, SAVE_KEY: string): () => void {
   const sfx = makeSfx();
   const cleanups: (() => void)[] = [];
   const on = <K extends keyof WindowEventMap>(
-    target: Window | HTMLElement,
+    target: Window | Document | HTMLElement,
     type: string,
     fn: (e: any) => void,
     opts?: any,
@@ -812,7 +836,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     <div class="pp3d-ach" id="pp3d-ach"></div>
     <div class="pp3d-float" id="pp3d-float"></div>
     <div class="pp3d-dimfx" id="pp3d-dimfx"></div>
-    <div class="pp3d-movehint" id="pp3d-movehint">Tap the ground to walk · WASD / arrows · Autopilot</div>
+    <div class="pp3d-movehint" id="pp3d-movehint">Tap to walk · Drag to look</div>
     <div class="pp3d-panel" id="pp3d-panel"></div>
     <div class="pp3d-modal" id="pp3d-modal"><div class="box" id="pp3d-mbox"></div></div>
     <div class="pp3d-err" id="pp3d-err"></div>`;
@@ -822,13 +846,14 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   const dimfx = $("pp3d-dimfx"), achBox = $("pp3d-ach");
 
   /* ----- three.js scene ----- */
-  const rd = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-  rd.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const compactGPU = window.matchMedia("(pointer: coarse)").matches;
+  const rd = new THREE.WebGLRenderer({ antialias: !compactGPU, powerPreference: "high-performance" });
+  rd.setPixelRatio(Math.min(window.devicePixelRatio || 1, compactGPU ? 1.35 : 2));
   rd.shadowMap.enabled = true;
   rd.shadowMap.type = THREE.PCFSoftShadowMap;
   if (THREE.ACESFilmicToneMapping !== undefined) {
     rd.toneMapping = THREE.ACESFilmicToneMapping;
-    rd.toneMappingExposure = 1.15;
+    rd.toneMappingExposure = 0.78;
   }
   if (THREE.sRGBEncoding !== undefined) rd.outputEncoding = THREE.sRGBEncoding;
   wrap.prepend(rd.domElement);
@@ -837,7 +862,9 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   const hemi = new THREE.HemisphereLight(0xffffff, 0x6b8f4e, 0.8);
   const sun = new THREE.DirectionalLight(0xfff1d0, 1);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.set(compactGPU ? 1024 : 2048, compactGPU ? 1024 : 2048);
+  sun.shadow.normalBias = 0.035;
+  sun.shadow.bias = -0.00015;
   const sc = sun.shadow.camera;
   sc.left = sc.bottom = -80;
   sc.right = sc.top = 80;
@@ -853,9 +880,40 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   scene.background = bgColor;
   scene.fog = new THREE.Fog(0x9fd8f7, 70, 200);
 
-  const M = (c: number, o?: any) => new THREE.MeshLambertMaterial(Object.assign({ color: c }, o || {}));
+  // Shared, deterministic procedural material maps; no network assets required.
+  const materialMaps: any[] = [];
+  function surfaceMap(kind: "stone" | "grass" | "water" | "paving", repeat: number) {
+    const canvas = document.createElement("canvas"); canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext("2d")!;
+    const pixels = ctx.createImageData(256, 256);
+    let seed = 1729;
+    for (let y=0;y<256;y++) for(let x=0;x<256;x++) {
+      seed = (Math.imul(seed,1664525)+1013904223) >>> 0;
+      const noise = (seed / 4294967296 - 0.5);
+      const wave = Math.sin(x*Math.PI/32 + Math.sin(y*Math.PI/64)*2);
+      let v = kind === "water" ? 145+wave*24+noise*12 : kind === "grass" ? 180+noise*65+wave*12 : 211+noise*23+wave*9;
+      if(kind === "paving" && (x%64<2 || y%64<2)) v=115;
+      const i=(y*256+x)*4; pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=v; pixels.data[i+3]=255;
+    }
+    ctx.putImageData(pixels,0,0);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS=tex.wrapT=THREE.RepeatWrapping; tex.repeat.set(repeat,repeat);
+    tex.anisotropy=Math.min(4,rd.capabilities.getMaxAnisotropy());
+    materialMaps.push(tex); return tex;
+  }
+  const stoneMap=surfaceMap("stone",2), grassMap=surfaceMap("grass",48), pavingMap=surfaceMap("paving",8), rippleMap=surfaceMap("water",3);
+  // Baked studio-like sky reflection, not a live reflection of nearby geometry.
+  const skyCanvas=document.createElement("canvas"); skyCanvas.width=256;skyCanvas.height=128;
+  const skyCtx=skyCanvas.getContext("2d")!;
+  const skyGradient=skyCtx.createLinearGradient(0,0,0,128);
+  skyGradient.addColorStop(0,"#7899c0");skyGradient.addColorStop(0.48,"#e8e4d6");skyGradient.addColorStop(0.52,"#8c9189");skyGradient.addColorStop(1,"#343d43");
+  skyCtx.fillStyle=skyGradient;skyCtx.fillRect(0,0,256,128);
+  const skyTexture=new THREE.CanvasTexture(skyCanvas);skyTexture.mapping=THREE.EquirectangularReflectionMapping;skyTexture.encoding=THREE.sRGBEncoding;
+  const pmrem=new THREE.PMREMGenerator(rd);const reflection=pmrem.fromEquirectangular(skyTexture);pmrem.dispose();skyTexture.dispose();
+  scene.environment=reflection.texture;
+  const M = (c: number, o?: any) => new THREE.MeshLambertMaterial(Object.assign({ color: new THREE.Color(c).convertSRGBToLinear() }, o || {}));
   const std = (c: number, o?: any) =>
-    new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.75, metalness: 0.05 }, o || {}));
+    new THREE.MeshStandardMaterial(Object.assign({ color: new THREE.Color(c).convertSRGBToLinear(), roughness: 0.75, metalness: 0.05 }, o || {}));
   const glow = (c: number, i = 0.6) =>
     new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: i, roughness: 0.2, metalness: 0.7 });
   const add = (g: any, m: any, x: number, y: number, z: number, p?: any): any => {
@@ -902,29 +960,209 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     return sp;
   }
 
-  // A little person: body, head, legs, glowing chest light, soft shadow.
-  function makePerson(bodyColor: number, skin = 0xf2c9a0, s = 1): any {
+  // Shared articulated character rig, using mobile-friendly procedural meshes.
+  const personSphere = new THREE.SphereGeometry(1, 12, 10);
+  const avatarOptions = { skin: [0xf2c9a0,0xd9a174,0xb77b50,0x875438,0x583526], jacket: [0x3d7fd9,0x287e72,0x8b4eb5,0xd08a39,0x344050], hair: [0x29221e,0x543923,0xb98745,0x8b432d], style: [0,1,2], shoes: [0x23303b,0xe5dfd0,0x356c83] };
+  type Look = { [K in keyof typeof avatarOptions]: number };
+  const lookKey = SAVE_KEY === "plaza-preview-v1" ? "avatar-preview-v1" : scopedStorageKey("pillar-avatar-look-v1");
+  const defaults: Look = {skin:0,jacket:0,hair:1,style:0,shoes:0};
+  let look = {...defaults};
+  try { const saved=JSON.parse(localStorage.getItem(lookKey)||"{}"); for(const k of Object.keys(defaults) as (keyof Look)[]) if(Number.isInteger(saved[k]) && saved[k]>=0 && saved[k]<avatarOptions[k].length) look[k]=saved[k]; } catch {}
+  function makePerson(bodyColor: number, skin = 0xf2c9a0, s = 1, custom?: Look): any {
     const grp = new THREE.Group();
-    add(new THREE.CylinderGeometry(0.42, 0.48, 1.15, 10), M(bodyColor), 0, 0.98, 0, grp);
-    add(new THREE.SphereGeometry(0.37, 14, 10), M(skin), 0, 1.92, 0, grp);
-    add(new THREE.CylinderGeometry(0.15, 0.15, 0.62, 6), M(0x2b3550), -0.18, 0.31, 0, grp);
-    add(new THREE.CylinderGeometry(0.15, 0.15, 0.62, 6), M(0x2b3550), 0.18, 0.31, 0, grp);
-    add(new THREE.SphereGeometry(0.11, 8, 6), glow(0xffffff, 0.7), 0, 1.25, 0.44, grp);
-    const blob = new THREE.Mesh(
-      new THREE.CircleGeometry(0.75, 16),
-      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }),
-    );
-    blob.rotation.x = -Math.PI / 2;
-    blob.position.y = 0.03;
-    grp.add(blob);
-    grp.scale.set(s, s, s);
-    return grp;
+    const torso = new THREE.Group(); grp.add(torso);
+    const cloth = std(bodyColor, { roughness: 0.85 });
+    const trim = std(0x243c50, { roughness: 0.75 });
+    const flesh = std(skin, { roughness: 0.85 });
+    const hair = std(custom ? avatarOptions.hair[custom.hair] : skin === 0xf2c9a0 ? 0x543923 : 0x29221e);
+    const shoe = std(custom ? avatarOptions.shoes[custom.shoes] : 0x23303b);
+    const white = std(0xf4f1e9), dark = std(0x222c34);
+    function oval(parent:any, mat:any, x:number,y:number,z:number, sx:number,sy:number,sz:number) {
+      const mesh = add(personSphere, mat,x,y,z,parent); mesh.scale.set(sx,sy,sz); return mesh;
+    }
+    oval(torso, cloth,0,1.29,0,0.37,0.46,0.23);
+    oval(torso, trim,0,0.92,0,0.31,0.16,0.21);
+    oval(torso, flesh,0,1.72,0,0.13,0.18,0.13);
+    const h = new THREE.Group(); h.position.y=1.99; torso.add(h);
+    oval(h,flesh,0,0,0,0.30,0.35,0.28);
+    oval(h,hair,0,0.17,-0.06,0.31,0.22,0.27);
+    oval(h,hair,0,0.02,-0.16,0.29,0.27,0.14);
+    if(custom?.style===1) for(let i=0;i<7;i++) oval(h,hair,Math.cos(i*0.9)*0.20,0.28,Math.sin(i*0.9)*0.17,0.12,0.13,0.12);
+    if(custom?.style===2) oval(h,hair,0,-0.17,-0.25,0.13,0.32,0.12);
+    for(const side of [-1,1]) {
+      oval(h,flesh,side*0.29,-0.02,0,0.06,0.10,0.07);
+      oval(h,white,side*0.105,0.035,0.258,0.061,0.039,0.023);
+      oval(h,dark,side*0.105,0.035,0.279,0.026,0.029,0.012);
+      oval(h,hair,side*0.105,0.105,0.255,0.065,0.014,0.018);
+    }
+    oval(h,flesh,0,-0.035,0.28,0.045,0.063,0.055);
+    oval(h,std(0x89564b),0,-0.14,0.249,0.075,0.015,0.015);
+    add(new THREE.BoxGeometry(0.035,0.48,0.025),trim,0,1.32,0.225,torso);
+    oval(torso,glow(0x8ce9ff,0.65),0.17,1.46,0.21,0.06,0.06,0.025);
+    const arms:any[] = [], legs:any[] = [], knees:any[] = [];
+    for(const side of [-1,1]) {
+      const arm=new THREE.Group(); arm.position.set(side*0.35,1.52,0); torso.add(arm); arms.push(arm);
+      arm.rotation.z=side*0.12;
+      oval(arm,cloth,0,-0.19,0,0.12,0.23,0.12);
+      oval(arm,trim,0,-0.42,0,0.10,0.15,0.10);
+      oval(arm,flesh,0,-0.56,0,0.085,0.11,0.075);
+      const leg=new THREE.Group(); leg.position.set(side*0.17,0.88,0); torso.add(leg); legs.push(leg);
+      oval(leg,trim,0,-0.22,0,0.145,0.26,0.14);
+      const knee=new THREE.Group(); knee.position.y=-0.43; leg.add(knee); knees.push(knee);
+      oval(knee,trim,0,-0.17,0,0.11,0.22,0.11);
+      oval(knee,shoe,0,-0.36,0.065,0.14,0.09,0.23);
+      oval(knee,white,0,-0.415,0.065,0.14,0.035,0.23);
+    }
+    const blob = new THREE.Mesh(new THREE.CircleGeometry(0.75,16),new THREE.MeshBasicMaterial({color:0,transparent:true,opacity:0.25,depthWrite:false}));
+    blob.rotation.x=-Math.PI/2; blob.position.y=0.03; grp.add(blob);
+    grp.userData.personRig={torso,h,arms,legs,knees,blend:0};
+    grp.scale.setScalar(s); return grp;
+  }
+  function animatePerson(g:any, phase:number, moving:boolean, dt:number) {
+    const r=g.userData.personRig; if(!r) return;
+    r.blend += ((moving?1:0)-r.blend)*Math.min(1,dt*9);
+    const b=r.blend;
+    for(let i=0;i<2;i++) {
+      const wave=Math.sin(phase+i*Math.PI);
+      r.legs[i].rotation.x=wave*0.48*b;
+      r.knees[i].rotation.x=Math.max(0,-wave)*0.58*b;
+      r.arms[i].rotation.x=-wave*0.42*b;
+    }
+    r.torso.position.y=Math.abs(Math.sin(phase))*0.045*b;
+    r.torso.rotation.z=Math.sin(phase)*0.025*b;
+    r.h.rotation.y=Math.sin(phase*0.2)*0.04;
   }
 
   // Ground + central plaza
-  add(new THREE.CircleGeometry(170, 48), std(0x0a1220, { roughness: 0.6, metalness: 0.3 }), 0, 0, 0).rotation.x = -Math.PI / 2;
-  add(new THREE.CylinderGeometry(15, 15, 0.3, 40), std(0x101828, { roughness: 0.25, metalness: 0.7 }), 0, 0.15, 0);
+  add(new THREE.CircleGeometry(170, 48), std(0x526d50, { roughness: 0.94, metalness: 0.0, map: grassMap }), 0, 0, 0).rotation.x = -Math.PI / 2;
+  add(new THREE.CylinderGeometry(15, 15, 0.3, 40), std(0xb8b7a4, { roughness: 0.65, metalness: 0.08, map: pavingMap, bumpMap: pavingMap, bumpScale: 0.035 }), 0, 0.15, 0);
 
+  // Next Generation: architectural plaza paving and landscaped water gardens.
+  const stone = std(0xd9d4c4, { roughness: 0.72, map: stoneMap, bumpMap: stoneMap, bumpScale: 0.025 });
+  const bronze = std(0xa88a52, { metalness: 0.65, roughness: 0.38 });
+  const water = std(0x287d90, { metalness: 0.38, roughness: 0.18, bumpMap: rippleMap, bumpScale: 0.045 });
+  const garden = std(0x426b43, { roughness: 0.95 });
+  for (let i = 0; i < 6; i++) {
+    const a = (i + 0.5) * Math.PI / 3;
+    const x = Math.sin(a) * 11, z = Math.cos(a) * 11;
+    add(new THREE.CylinderGeometry(2.4, 2.5, 0.22, 32), stone, x, 0.42, z);
+    add(new THREE.CylinderGeometry(2.15, 2.15, 0.05, 32), water, x, 0.55, z);
+    const rim = add(new THREE.TorusGeometry(2.27, 0.12, 8, 32), bronze, x, 0.58, z);
+    rim.rotation.x = Math.PI / 2;
+    add(new THREE.CylinderGeometry(0.12, 0.2, 1.1, 10), bronze, x, 1.05, z);
+    for (let k = 0; k < 3; k++) {
+      const b = a + (k - 1) * 0.12;
+      add(new THREE.SphereGeometry(0.55, 10, 8), garden, Math.sin(b)*14, 0.65, Math.cos(b)*14);
+    }
+  }
+  // Architectural skyline: instanced structural details keep draw calls bounded.
+  // Scenery only; never grants progress or changes district destinations.
+  const facade = std(0xd5d8ce, { metalness: 0.12, roughness: 0.58, map: stoneMap, bumpMap: stoneMap, bumpScale: 0.025 });
+  const glazing = std(0x31576b, { metalness: 0.42, roughness: 0.22 });
+  const windowLight = glow(0xffd9a0, 0.12);
+  const frameMaterial = std(0x43545a, { metalness: 0.55, roughness: 0.35 });
+  const batches: { m: any; transforms: any[] }[] = [facade, glazing, bronze, frameMaterial, garden, windowLight].map(m => ({m, transforms: []}));
+  const dummy = new THREE.Object3D();
+  function architecturalBox(batch: number, x: number, y: number, z: number, w: number, h: number, d: number, angle: number, ox: number, oz: number) {
+    dummy.position.set(ox + x*Math.cos(angle) + z*Math.sin(angle), y, oz - x*Math.sin(angle) + z*Math.cos(angle));
+    dummy.rotation.set(0, angle, 0);
+    dummy.scale.set(w,h,d);
+    dummy.updateMatrix();
+    batches[batch].transforms.push(dummy.matrix.clone());
+  }
+  for (let i = 0; i < 18; i++) {
+    const a = i * Math.PI * 2 / 18;
+    const x = Math.sin(a)*125, z = Math.cos(a)*125;
+    const floors = 4 + (i*7 % 8), h = floors*3;
+    const box = (m:number, lx:number,y:number,lz:number,w:number,hh:number,d:number) => architecturalBox(m,lx,y,lz,w,hh,d,a,x,z);
+    box(0,0,0.45,0,11,0.9,10);
+    box(0,0,h/2+0.9,0,7.8,h,6.8);
+    for (let f=0; f<floors; f++) {
+      const y=0.9+f*3;
+      box(0,0,y+0.15,0,8.5,0.3,7.5);
+      for (const side of [-1,1]) {
+        for (let k=-2;k<=2;k++) {
+          box((i+f+k+9)%5===0?5:1,k*1.4,y+1.55,side*3.43,1.12,2.25,0.08);
+          box(3,k*1.4+0.67,y+1.55,side*3.55,0.12,2.5,0.24);
+        }
+        for(let k=-1;k<=1;k++) box(1,side*3.93,y+1.55,k*1.85,0.08,2.25,1.5);
+      }
+    }
+    for(const side of [-1,1]) for(const end of [-1,1]) box(0,side*4,h/2+0.9,end*3.5,0.42,h,0.42);
+    box(2,0,h+1.05,0,8.8,0.35,7.8);
+    box(0,0,h+2.2,0,4.8,2,4.1);
+    box(1,0,h+2.2,-2.08,3.8,1.5,0.1);
+    box(4,0,h+1.3,2.8,6.8,0.3,1.1);
+    box(4,0,h+1.3,-2.8,6.8,0.3,1.1);
+    box(2,0,h+3.3,0,5.1,0.25,4.4);
+  }
+  const architectureGeometry = new THREE.BoxGeometry(1,1,1);
+  for (const batch of batches) {
+    const mesh = new THREE.InstancedMesh(architectureGeometry, batch.m, batch.transforms.length);
+    batch.transforms.forEach((matrix,index)=>mesh.setMatrixAt(index,matrix));
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+  }
+
+  // Scenic elevated transit loop. No teleportation or progression changes.
+  const transit = new THREE.Group(); scene.add(transit);
+  const railRadius = 43, railHeight = 10;
+  const railMat = std(0x52636c, {metalness:0.65, roughness:0.35});
+  const trainBody = std(0xe8e7dc, {metalness:0.35, roughness:0.28});
+  const trainGlass = std(0x21465c, {metalness:0.5, roughness:0.18});
+  const trainLight = glow(0x75eaff, 0.8);
+  const transitBox = (parent:any,x:number,y:number,z:number,w:number,h:number,d:number,m:any) => add(new THREE.BoxGeometry(w,h,d),m,x,y,z,parent);
+  for(const r of [railRadius-0.65,railRadius+0.65]) {
+    const rail=add(new THREE.TorusGeometry(r,0.19,8,96),railMat,0,railHeight,0,transit);
+    rail.rotation.x=Math.PI/2;
+  }
+  for(let i=0;i<16;i++){
+    const a=i*Math.PI/8, x=Math.sin(a)*railRadius,z=Math.cos(a)*railRadius;
+    transitBox(transit,x,railHeight/2,z,0.75,railHeight,0.75,facade);
+    const cross=transitBox(transit,x,railHeight-0.35,z,2.4,0.4,0.65,railMat);cross.rotation.y=a-Math.PI/2;
+  }
+  const trains:any[]=[];
+  for(let j=0;j<2;j++){
+    const train=new THREE.Group();transit.add(train);trains.push(train);
+    for(let car=0;car<3;car++){
+      const z=(car-1)*4.5;
+      transitBox(train,0,0.95,z,1.9,1.65,4.2,trainBody);
+      transitBox(train,0,1.85,z,1.65,0.2,3.8,trainBody);
+      for(const side of [-1,1]){
+        for(let w=0;w<3;w++)transitBox(train,side*0.96,1.2,z+(w-1)*1.2,0.035,0.75,0.95,trainGlass);
+        transitBox(train,side*0.97,0.45,z,0.04,0.09,3.9,trainLight);
+      }
+      transitBox(train,0,0.18,z,1.3,0.3,3.7,railMat);
+    }
+    transitBox(train,0,1.2,6.62,1.45,0.8,0.04,trainGlass);
+    transitBox(train,0,0.55,6.65,1.5,0.12,0.04,trainLight);
+  }
+  // Two elevated scenic station platforms; not boarding points yet.
+  for(const a of [Math.PI/4,5*Math.PI/4]){
+    const station=new THREE.Group();station.position.set(Math.sin(a)*(railRadius+3),railHeight,Math.cos(a)*(railRadius+3));station.rotation.y=a+Math.PI/2;transit.add(station);
+    transitBox(station,0,0,0,3.8,0.4,13,facade);
+    transitBox(station,0,3,0,4.2,0.25,13.5,trainGlass);
+    for(const z of [-5,5])for(const x of [-1.6,1.6])transitBox(station,x,1.5,z,0.18,3,0.18,railMat);
+    const sign=labelSprite("Pillar Transit");sign.position.set(0,3.65,0);station.add(sign);
+  }
+
+  // Immersive atmosphere: animated fountain droplets and architectural lighting.
+  const fountainCount = 240;
+  const fountainPositions = new Float32Array(fountainCount * 3);
+  const fountainGeo = new THREE.BufferGeometry();
+  fountainGeo.setAttribute("position", new THREE.BufferAttribute(fountainPositions, 3));
+  const fountainMat = new THREE.PointsMaterial({ color: 0xbcefff, size: 0.13, transparent: true, opacity: 0.85, depthWrite: false });
+  const fountainSpray = new THREE.Points(fountainGeo, fountainMat);
+  fountainSpray.frustumCulled = false;
+  scene.add(fountainSpray);
+  const lanternMat = glow(0xffd9a0, 0.8);
+  for (let i = 0; i < 12; i++) {
+    const a = (i + 0.25) * Math.PI / 6;
+    const x = Math.sin(a) * 17, z = Math.cos(a) * 17;
+    add(new THREE.CylinderGeometry(0.09, 0.16, 3.2, 8), bronze, x, 1.6, z);
+    add(new THREE.SphereGeometry(0.24, 12, 8), lanternMat, x, 3.25, z);
+  }
   // Central Pillar — a neon energy core that grows with the kid's real Society rank
   const mon = new THREE.Group();
   scene.add(mon);
@@ -982,37 +1220,203 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     add(new THREE.CylinderGeometry(15, 15, 0.2, 32), gm, 0, 0.1, 0, g);
     const wall = M(0xfff4e0), roof = M(0xc0563a);
     if (i === 0) {
-      [[-4, -3], [4, -4], [0, 4]].forEach(([x, z]) => {
-        add(new THREE.BoxGeometry(4, 3, 4), wall, x, 1.5, z, g);
-        add(new THREE.ConeGeometry(3.4, 2.2, 4), roof, x, 4.1, z, g).rotation.y = Math.PI / 4;
-      });
+      // Chore Village: compact residential courtyards, clear central walking lane.
+      const plaster = std(0xf0e3cf), timber = std(0x805b3d), slate = std(0x38545b);
+      const glazing = std(0x5793a4, {metalness:0.35, roughness:0.22});
+      const soil = std(0x62432e), foliage = std(0x487d42), paving = std(0xc7bca7);
+      const box = (x:number,y:number,z:number,w:number,h:number,d:number,m:any) => add(new THREE.BoxGeometry(w,h,d),m,x,y,z,g);
+      box(0,0.23,0,2.5,0.08,20,paving);
+      box(0,0.24,1,15,0.08,1.8,paving);
+      for (const [x,z] of [[-5,-4],[5,-4],[-5,5],[5,5]]) {
+        box(x,0.36,z,4.6,0.32,4.6,paving);
+        box(x,2.05,z,4,3.1,3.8,plaster);
+        box(x,3.7,z,4.45,0.28,4.25,slate);
+        box(x,4.05,z-0.6,3.5,0.48,2.6,slate);
+        box(x,4.32,z-0.6,3.1,0.08,2.2,glazing);
+        for(const dx of [-1.85,1.85]) box(x+dx,2.05,z+1.96,0.18,3.1,0.18,timber);
+        box(x,1.45,z+1.96,0.95,1.9,0.16,timber);
+        for(const dx of [-1.25,1.25]) {
+          box(x+dx,2.15,z+1.96,0.94,1.18,0.15,timber);
+          box(x+dx,2.15,z+2.05,0.76,1,0.06,glazing);
+          box(x+dx,2.15,z+2.1,0.055,1,0.06,plaster);
+          box(x+dx,1.49,z+2.1,1.1,0.16,0.36,timber);
+        }
+        box(x,0.45,z+2.45,1.7,0.2,1.1,paving);
+      }
+      for(const x of [-3.2,3.2]) {
+        box(x,0.4,-0.7,1.45,0.35,2.4,timber);
+        box(x,0.59,-0.7,1.25,0.08,2.2,soil);
+        for(let k=0;k<5;k++) for(const dx of [-0.32,0.32]) {
+          add(new THREE.SphereGeometry(0.17,6,5),foliage,x+dx,0.78,-1.55+k*0.43,g);
+        }
+      }
+      for(const x of [-7.7,7.7]) {
+        box(x,0.8,0,0.22,1.2,0.22,timber);
+        add(new THREE.SphereGeometry(0.95,9,7),foliage,x,1.9,0,g);
+        box(x,0.67,2,1.5,0.15,0.55,timber);
+        for(const dx of [-0.55,0.55]) box(x+dx,0.4,2,0.12,0.5,0.45,slate);
+      }
+      const gardenLabel=labelSprite("Community gardens");
+      gardenLabel.position.set(0,2.5,-0.7);g.add(gardenLabel);
     }
     if (i === 1) {
-      add(new THREE.ConeGeometry(9, 13, 7), M(0x9aa5b1), 0, 6.5, -3, g);
-      add(new THREE.ConeGeometry(3, 3, 7), M(0xffffff), 0, 12.5, -3, g);
-      add(new THREE.BoxGeometry(3, 3.4, 0.6), M(0xc9a227), 0, 1.7, 2.4, g);
+      // Vault Mountain: layered alpine terrain and monumental savings academy.
+      const rock = std(0x536575, {roughness:0.95});
+      const snow = std(0xe6f2f5, {roughness:0.85});
+      const stone = std(0xc5c8c5, {roughness:0.65});
+      const gold = std(0xc9a34d, {metalness:0.75,roughness:0.28});
+      const dark = std(0x26394a, {metalness:0.4,roughness:0.4});
+      const glass = std(0x518da5, {metalness:0.45,roughness:0.22});
+      const water = M(0x52b8de, {transparent:true,opacity:0.85});
+      waterMats.push(water);
+      const box = (x:number,y:number,z:number,w:number,h:number,d:number,m:any) => add(new THREE.BoxGeometry(w,h,d),m,x,y,z,g);
+      for (const [x,z,r,h] of [[-5,-5,5,11],[0,-7,6,15],[5,-5,5,10]]) {
+        const peak=add(new THREE.ConeGeometry(r,h,9),rock,x,h/2,z,g);
+        peak.rotation.y=x*0.17;
+        const cap=add(new THREE.ConeGeometry(r*0.27,h*0.27,9),snow,x,h*0.865,z,g);
+        cap.rotation.y=peak.rotation.y;
+      }
+      box(0,0.55,1,8,0.7,5,stone);
+      box(0,3.1,0,7,4.5,3.4,dark);
+      box(0,5.5,0,8,0.35,4.2,stone);
+      box(0,5.8,0,6.8,0.25,3.7,gold);
+      for(const x of [-3.2,-2.35,2.35,3.2]) {
+        add(new THREE.CylinderGeometry(0.23,0.32,4.4,12),stone,x,3.1,1.9,g);
+        box(x,5.25,1.9,0.7,0.24,0.7,gold);
+      }
+      const door=add(new THREE.CylinderGeometry(1.65,1.65,0.24,40),gold,0,2.8,1.85,g);
+      door.rotation.x=Math.PI/2;
+      add(new THREE.TorusGeometry(1.4,0.12,10,40),dark,0,2.8,2.02,g);
+      add(new THREE.TorusGeometry(0.46,0.09,8,24),gold,0,2.8,2.12,g);
+      for(let k=0;k<8;k++) {
+        const t=k*Math.PI/4;
+        add(new THREE.SphereGeometry(0.085,8,6),dark,1.52*Math.cos(t),2.8+1.52*Math.sin(t),2.02,g);
+      }
+      for(const x of [-6,6]) {
+        box(x,0.34,1,2.5,0.3,6,stone);
+        box(x,2.9,-1,1.1,5.2,0.24,water);
+        box(x,0.52,1.3,2.1,0.08,3.8,water);
+        box(x,1.0,3.6,2.6,0.25,1.2,stone);
+        for(const dx of [-1.15,1.15]) box(x+dx,1.5,3.6,0.1,0.75,1.2,gold);
+        box(x,1.8,5.2,1.6,2.6,1.1,dark);
+        box(x,2.0,5.8,1.2,1.6,0.1,glass);
+      }
+      for(let k=0;k<4;k++) box(0,0.23+k*0.12,5-k*0.55,3.8,0.15,0.65,stone);
+      const vaultLabel=labelSprite("Savings Academy");
+      vaultLabel.position.set(0,6.5,2);g.add(vaultLabel);
     }
     if (i === 2) {
-      const wm = M(0x4aa3d8, { transparent: true, opacity: 0.9 });
-      waterMats.push(wm);
-      add(new THREE.CylinderGeometry(6, 6, 0.1, 24), wm, 0, 0.25, -5, g);
-      [-5, 0, 5].forEach((x) => {
-        add(new THREE.BoxGeometry(3, 2, 2.2), wall, x, 1, 3, g);
-        add(new THREE.BoxGeometry(3.4, 0.3, 2.8), M([0xe05555, 0x4a90d9, 0xf2c14e][(x + 5) / 5], {}), x, 2.3, 3, g);
-      });
+      // Market Harbor: waterfront promenade and merchant architecture.
+      const sea=M(0x258da9,{transparent:true,opacity:0.9});waterMats.push(sea);
+      const stone=std(0xe1d8c7), timber=std(0x9b7350), metal=std(0xbfa36a,{metalness:0.65,roughness:0.32});
+      const glass=std(0x367d91,{metalness:0.35,roughness:0.24}), white=std(0xf4f5ed), dark=std(0x253b48);
+      const box=(x:number,y:number,z:number,w:number,h:number,d:number,m:any)=>add(new THREE.BoxGeometry(w,h,d),m,x,y,z,g);
+      box(0,0.28,-5.5,16,0.1,8,sea);
+      box(0,0.42,0,17,0.35,2.4,timber);
+      for(let k=-8;k<=8;k++) box(k,0.61,0,0.035,0.025,2.35,dark);
+      for(const x of [-5,5]) {
+        box(x,0.42,-4,1.1,0.35,7,timber);
+        for(const z of [-1,-4,-7]) box(x,0.85,z,0.18,1.2,0.18,metal);
+        // Layered yacht hull, cabin glazing and railings.
+        const hull=add(new THREE.SphereGeometry(1,16,10),white,x+1.8,0.58,-5,g);hull.scale.set(0.95,0.48,2.6);
+        box(x+1.8,0.92,-5,1.45,0.22,3.5,white);
+        box(x+1.8,1.32,-5.4,1.1,0.62,1.8,glass);
+        box(x+1.8,1.69,-5.4,1.3,0.15,2.05,white);
+        box(x+1.8,2.0,-5.4,0.06,0.55,0.06,metal);
+      }
+      for(const [j,x] of [-5.5,0,5.5].entries()) {
+        const canopy=std([0x2c777a,0xa65d43,0x365b83][j]);
+        box(x,0.38,4.2,4.6,0.25,4.2,stone);
+        box(x,1.75,5.8,4,2.7,0.28,stone);
+        for(const dx of [-1.85,1.85]) for(const z of [2.6,5.7]) box(x+dx,1.8,z,0.18,2.8,0.18,metal);
+        box(x,3.28,4.2,4.6,0.28,3.8,canopy);
+        box(x,3.48,4.2,3.9,0.12,3.1,glass);
+        box(x,1.02,3.1,3.4,0.95,0.8,timber);
+        box(x,1.55,3.1,3.65,0.12,0.95,stone);
+        for(let k=0;k<3;k++) box(x-1+k,1.76,3.1,0.48,0.3,0.48,canopy);
+        const sign=labelSprite(['Design Market','Trading Academy','Community Goods'][j]);sign.position.set(x,4.1,3.1);g.add(sign);
+      }
+      for(const x of [-7,-3,3,7]) {
+        box(x,1.35,1.05,0.12,2.2,0.12,metal);
+        box(x,2.52,1.05,0.42,0.28,0.42,std(0xffe4ad,{emissive:0xffd28a,emissiveIntensity:0.4}));
+      }
     }
     if (i === 3) {
-      add(new THREE.SphereGeometry(4, 20, 14), M(0xf4a6c9), 0, 4, 0, g);
-      add(new THREE.TorusGeometry(5.5, 0.5, 10, 28), M(0x6fd0c5), 0, 4, 0, g).rotation.x = Math.PI / 2;
-      add(new THREE.CylinderGeometry(0.4, 0.4, 6, 8), M(0xffb347), 6, 3, 4, g);
+      // Studio Island: coastal creative campus, open central promenade.
+      const ivory=std(0xf2e4d0), bronze=std(0xb77d48,{metalness:0.65,roughness:0.35});
+      const glass=std(0x73cbd2,{transparent:true,opacity:0.38,roughness:0.2,metalness:0.15});
+      const teal=std(0x276c77), sand=std(0xd7bc91), leaf=std(0x397e53);
+      const sea=M(0x36b6c5,{transparent:true,opacity:0.85}); waterMats.push(sea);
+      const box=(x:number,y:number,z:number,w:number,h:number,d:number,m:any)=>add(new THREE.BoxGeometry(w,h,d),m,x,y,z,g);
+      box(0,0.24,0,3,0.12,20,sand);
+      for(const x of [-5,5]) {
+        box(x,0.45,-3,6.5,0.5,6.5,ivory);
+        add(new THREE.CylinderGeometry(3,3,2.7,24,1,true),glass,x,1.95,-3,g);
+        add(new THREE.SphereGeometry(3,24,12,0,Math.PI*2,0,Math.PI/2),glass,x,3.3,-3,g);
+        for(let k=0;k<8;k++) {
+          const t=k*Math.PI/4;
+          add(new THREE.CylinderGeometry(0.09,0.12,2.7,8),bronze,x+3*Math.cos(t),1.95,-3+3*Math.sin(t),g);
+          const rib=add(new THREE.TorusGeometry(3,0.045,6,32,Math.PI),bronze,x,3.3,-3,g);rib.rotation.y=t;
+        }
+        add(new THREE.TorusGeometry(3,0.09,8,32),bronze,x,3.3,-3,g).rotation.x=Math.PI/2;
+        box(x,1.5,-3,2,1.3,0.8,teal);
+        const label=labelSprite(x<0?'Art Atelier':'Invention Lab');label.position.set(x,6.7,-3);g.add(label);
+        box(x,0.29,4.6,5.4,0.08,3.8,sea);
+        box(x,0.45,4.6,0.9,0.22,4.1,ivory);
+      }
+      for(const x of [-8,8]) for(const z of [0,5]) {
+        add(new THREE.CylinderGeometry(0.14,0.25,3.1,9),bronze,x,1.8,z,g);
+        for(let k=0;k<6;k++) {
+          const t=k*Math.PI/3;
+          const frond=add(new THREE.SphereGeometry(1,10,6),leaf,x+0.8*Math.cos(t),3.4,z+0.8*Math.sin(t),g);
+          frond.scale.set(1.3,0.13,0.36);frond.rotation.y=-t;
+        }
+      }
+      for(const [x,z] of [[-3.5,7],[3.5,7]]) {
+        box(x,0.55,z,1.7,0.65,1.7,ivory);
+        const art=add(new THREE.TorusGeometry(0.85,0.18,12,32),bronze,x,1.85,z,g);art.rotation.set(0.35,x*0.2,0.45);
+      }
+      const garden=labelSprite('Sculpture Garden');garden.position.set(0,2.8,7);g.add(garden);
     }
     if (i === 4) {
-      const wm = M(0x5fb7e8, { transparent: true, opacity: 0.9 });
-      waterMats.push(wm);
-      add(new THREE.CylinderGeometry(5, 5, 0.1, 24), wm, 4, 0.25, 3, g);
-      [0, 1, 2].forEach((k) =>
-        add(new THREE.BoxGeometry(4.4 - k * 0.4, 1, 3), M([0xd9534f, 0x5b8def, 0x5cb85c][k]), -4, 0.7 + k, -3, g),
-      );
+      // Learning Lagoon: marine research campus with open central promenade.
+      const sea=M(0x197f9e,{transparent:true,opacity:0.88}); waterMats.push(sea);
+      const shell=std(0xdcebed,{metalness:0.3,roughness:0.35});
+      const frame=std(0x355d72,{metalness:0.65,roughness:0.28});
+      const glass=std(0x62cfe7,{transparent:true,opacity:0.24,roughness:0.2,side:THREE.DoubleSide,depthWrite:false});
+      const glow=std(0x8df8ed,{emissive:0x39d7cf,emissiveIntensity:0.65});
+      const sand=std(0xd6c5a2), coral=std(0xf48b79), kelp=std(0x328b79);
+      const box=(x:number,y:number,z:number,w:number,h:number,d:number,m:any)=>add(new THREE.BoxGeometry(w,h,d),m,x,y,z,g);
+      for(const x of [-5.6,5.6]) {
+        box(x,0.28,-1,7.2,0.12,15,sea);
+        box(x,0.45,-5,6.5,0.4,5.5,shell);
+        add(new THREE.CylinderGeometry(2.8,2.8,2.2,24,1,true),glass,x,1.75,-5,g);
+        add(new THREE.SphereGeometry(2.8,24,12,0,Math.PI*2,0,Math.PI/2),glass,x,2.85,-5,g);
+        for(let k=0;k<8;k++) {
+          const t=k*Math.PI/4;
+          add(new THREE.CylinderGeometry(0.08,0.1,2.2,8),frame,x+2.8*Math.cos(t),1.75,-5+2.8*Math.sin(t),g);
+          const rib=add(new THREE.TorusGeometry(2.8,0.05,6,24,Math.PI),frame,x,2.85,-5,g);rib.rotation.y=t;
+        }
+        add(new THREE.TorusGeometry(2.8,0.09,8,32),glow,x,2.85,-5,g).rotation.x=Math.PI/2;
+        box(x,1.2,-5,2.1,1.1,0.7,frame);box(x,1.8,-5,1.8,0.08,0.65,glow);
+        const lab=labelSprite(x<0?'Ocean Research Lab':'Discovery Observatory');lab.position.set(x,6.2,-5);g.add(lab);
+        // Glass observation tunnel with repeated structural arches.
+        box(x,0.55,2.1,2.8,0.25,8.4,shell);
+        const tunnel=add(new THREE.CylinderGeometry(1.5,1.5,8,24,1,true,0,Math.PI),glass,x,0.72,2.1,g);tunnel.rotation.set(Math.PI/2,0,Math.PI/2);
+        for(let z=-1.8;z<=6.2;z+=1.6) {
+          add(new THREE.TorusGeometry(1.5,0.07,8,24,Math.PI),frame,x,0.72,z,g);
+          for(const dx of [-1.4,1.4]) box(x+dx,0.76,z,0.12,0.12,0.5,glow);
+        }
+        for(let k=0;k<5;k++) {
+          const px=x+(k%2?2.5:-2.5),z=-0.8+k*1.6;
+          add(new THREE.SphereGeometry(0.48,10,6),sand,px,0.35,z,g).scale.y=0.35;
+          for(let j=0;j<3;j++) {const branch=add(new THREE.CylinderGeometry(0.045,0.1,0.65+j*0.15,7),k%2?kelp:coral,px+(j-1)*0.18,0.72,z,g);branch.rotation.z=(j-1)*0.35;}
+          const fish=add(new THREE.SphereGeometry(0.24,10,6),std(k%2?0xf6b65c:0x57c9db),px,1.2+(k%3)*0.25,z+0.45,g);fish.scale.set(1.5,0.7,0.55);
+          const tail=add(new THREE.ConeGeometry(0.13,0.23,3),fish.material,px-0.38,fish.position.y,z+0.45,g);tail.rotation.z=-Math.PI/2;
+        }
+      }
+      box(0,0.3,0,2.8,0.18,19,shell);
+      for(const x of [-1.3,1.3]) box(x,0.42,0,0.06,0.04,18,glow);
     }
     if (i === 5) {
       add(new THREE.BoxGeometry(14, 0.8, 8), M(0xf5efe0), 0, 0.5, 0, g);
@@ -1036,7 +1440,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     slots.push({ g, sl, meshes: [], windows: [] });
     zones.push({ x: cx, z: cz, a });
     // path from plaza
-    const path = add(new THREE.BoxGeometry(5, 0.1, R - 30), glow(0x00e5ff, 0.16), (Math.sin(a) * R) / 2, 0.08, (-Math.cos(a) * R) / 2, scene);
+    const path = add(new THREE.BoxGeometry(5, 0.1, R - 30), std(0xaeb7b2, { roughness: 0.8 }), (Math.sin(a) * R) / 2, 0.08, (-Math.cos(a) * R) / 2, scene);
     path.rotation.y = -a;
   });
 
@@ -1057,7 +1461,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   interface Walker {
     g: any; tx: number; tz: number; speed: number; pauseT: number; bobP: number;
     mode: "patrol" | "roam"; wps: { x: number; z: number }[]; wpI: number;
-    area: [number, number]; ring: any; ringMat: any; hiT: number;
+    area: [number, number]; ring: any; ringMat: any; hiT: number; conversing?: boolean;
   }
   const walkers: Walker[] = [];
   function addWalker(g: any, x: number, z: number, speed: number, mode: "patrol" | "roam",
@@ -1087,6 +1491,12 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
         w.ring.scale.set(p, p, 1);
         if (w.ringMat) w.ringMat.opacity = 0.42 + Math.sin(t * 3 + w.bobP) * 0.16;
       }
+      if (w.conversing) {
+        animatePerson(w.g, t * 7, false, dt);
+        w.g.position.y = 0;
+        return;
+      }
+      animatePerson(w.g, t * 7 + w.bobP, w.hiT <= 0 && w.pauseT <= 0 && Math.hypot(w.tx-w.g.position.x,w.tz-w.g.position.z) >= 0.7, dt);
       if (w.hiT > 0) {
         w.hiT = Math.max(0, w.hiT - dt);
         const p = 1 - w.hiT / 1.2;
@@ -1127,7 +1537,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
 
   // Maya, Jay, Sam — beacons + name labels, patrolling plaza <-> home district
   const npcWalkers: Walker[] = [];
-  NPCS.forEach((n) => {
+  NPCS.forEach((n, k) => {
     const grp = makePerson(n.color, 0xf2c9a0, 1.3);
     const tag = textSprite(n.icon, 64, 2.3);
     tag.position.set(0, 3.4, 0);
@@ -1146,7 +1556,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     const ux = z.x / R, uz = z.z / R;
     const plazaA = { x: ux * 18, z: uz * 18 };
     const gateA = { x: ux * 33, z: uz * 33 };
-    const w = addWalker(grp, plazaA.x, plazaA.z, 2.0, "patrol", { wps: [gateA, plazaA], ringColor: n.color });
+    const w = addWalker(grp, plazaA.x, plazaA.z, NPC_PERSONALITIES[k].speed, "patrol", { wps: [gateA, plazaA], ringColor: n.color });
     npcWalkers.push(w);
   });
 
@@ -1154,12 +1564,8 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   const citizenWalkers: Walker[] = [];
   const CITIZEN_COLORS = [0xf97316, 0x22c55e, 0xeab308, 0xec4899, 0x06b6d4, 0xa78bfa, 0xf43f5e, 0x84cc16];
   const CITIZEN_SKINS = [0xf2c9a0, 0xc68863, 0x8d5524, 0xffdbac];
-  const CITIZEN_FACES = ["😀", "🙂", "😄", "🧒", "👧", "👦", "😊", "🤗"];
   for (let ci = 0; ci < 8; ci++) {
     const grp = makePerson(CITIZEN_COLORS[ci], CITIZEN_SKINS[ci % CITIZEN_SKINS.length], 1.02 + (ci % 3) * 0.07);
-    const faceTag = textSprite(CITIZEN_FACES[ci], 64, 1.5);
-    faceTag.position.set(0, 2.85, 0);
-    grp.add(faceTag);
     const a = (ci / 8) * Math.PI * 2;
     const w = addWalker(grp, Math.sin(a) * 14, -Math.cos(a) * 14, 1.1 + (ci % 4) * 0.2, "roam", { area: [7, 26] });
     citizenWalkers.push(w);
@@ -1172,6 +1578,10 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     "Neighbor: “This plaza grows when we do.”",
   ];
   let citizenChatCd = 6;
+  let activeConversation = -1;
+  let plazaNight = false;
+  const npcQuestionCursor = NPCS.map(() => 0);
+
 
   // Crew members — real other students on this family account, in your plaza
   interface CrewWalker { w: Walker; m: PlazaCrewMember }
@@ -1315,23 +1725,9 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   scene.add(particles);
 
   /* ----- player ----- */
-  const P = new THREE.Group();
-  P.position.set(0, 0, 10);
+  const P = makePerson(avatarOptions.jacket[look.jacket], avatarOptions.skin[look.skin], 1.1, look);
+  P.position.set(6, 0, 10);
   scene.add(P);
-  add(new THREE.CylinderGeometry(0.5, 0.55, 1.2, 12), M(0x3d7fd9), 0, 1, 0, P);
-  const head = add(new THREE.SphereGeometry(0.45, 14, 10), M(0xf2c9a0), 0, 2.1, 0, P);
-  add(new THREE.SphereGeometry(0.47, 14, 8, 0, 6.3, 0, 1.5), M(0x5a3a1a), 0, 2.15, 0, P);
-  add(new THREE.CylinderGeometry(0.18, 0.18, 0.8, 8), M(0x2f4f8a), -0.2, 0.4, 0, P);
-  add(new THREE.CylinderGeometry(0.18, 0.18, 0.8, 8), M(0x2f4f8a), 0.2, 0.4, 0, P);
-  // soft blob shadow
-  const blob = new THREE.Mesh(
-    new THREE.CircleGeometry(0.8, 16),
-    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }),
-  );
-  blob.rotation.x = -Math.PI / 2;
-  blob.position.y = 0.02;
-  P.add(blob);
-  add(new THREE.SphereGeometry(0.12, 8, 6), glow(0x00e5ff, 0.9), 0, 1.4, 0.42, P);
   let yaw = 0, pitch = 0.45, dist = 13, face = 0, vel = 0, bob = 0;
 
   /* ----- input: keys + tap-to-move + orbit/zoom ----- */
@@ -1360,6 +1756,294 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   scene.add(targetRing);
   // autopilot
   let autoPilot = false, autoTarget = -1, autoPause = 0;
+  // Local-only visitor pavilion: separate scene, no progression or live coordinates.
+  const pavilion = new THREE.Scene();
+  pavilion.background = new THREE.Color(0x203c50);
+  pavilion.add(new THREE.HemisphereLight(0xe8faff, 0x6d6253, 1.15));
+  const hallLight = new THREE.DirectionalLight(0xffeed0, 1.3);
+  hallLight.position.set(4, 12, 7); pavilion.add(hallLight);
+  const hallStone = std(0xd8d2c4), hallBronze = std(0x94744a, {metalness:0.55}), glass = std(0x356b83), lightStrip = glow(0x8cecff, 0.8);
+  const hallBox = (x:number,y:number,z:number,w:number,h:number,d:number,m:any) => add(new THREE.BoxGeometry(w,h,d),m,x,y,z,pavilion);
+  hallBox(0,-0.18,0,22,0.36,30,hallStone);
+  for(let z=-13;z<=13;z+=4) {
+    hallBox(0,0.015,z,20,0.025,0.08,hallBronze);
+    for(const x of [-10,10]) {
+      hallBox(x,3,z,0.7,6,0.7,hallStone);
+      hallBox(x,0.2,z,1.05,0.4,1.05,hallBronze);
+      hallBox(x,5.8,z,1.05,0.4,1.05,hallBronze);
+      hallBox(x,3,z+1.8,0.18,4.5,2.8,glass);
+      hallBox(x*0.72,6.1,z,0.15,0.15,3.5,lightStrip);
+    }
+  }
+  hallBox(0,3,-15,22,6,0.4,hallStone);
+  hallBox(0,3,-14.7,8,3.4,0.2,glass);
+  const motto = labelSprite("Better than yesterday."); motto.position.set(0,4.6,-14.3); pavilion.add(motto);
+  const exhibit = labelSprite("The Society of Becoming"); exhibit.position.set(0,2.8,-14.2); pavilion.add(exhibit);
+  for(const x of [-8,8]) for(const z of [-8,0,8]) {
+    hallBox(x,0.55,z,2,1.1,2,hallBronze);
+    hallBox(x,1.6,z,1.7,0.85,0.18,lightStrip);
+  }
+  // Showcase-inspired exhibition wing inside the existing visitor pavilion.
+  // Static exhibits deliberately do not represent earned player achievements.
+  const galleryIvory=std(0xf3e9d7), galleryGold=std(0xc4a46b,{metalness:0.65,roughness:0.3});
+  const galleryGlass=std(0x9bd6e4,{transparent:true,opacity:0.22,depthWrite:false,side:THREE.DoubleSide});
+  const galleryDark=std(0x25334b), galleryGlow=glow(0xffdfaa,0.55);
+  for(let z=-12;z<=12;z+=4) {
+    add(new THREE.TorusGeometry(10,0.11,8,40,Math.PI),galleryGold,0,6,z,pavilion);
+    for(const x of [-9.6,9.6]) hallBox(x,5.9,z,0.65,0.28,0.65,galleryGold);
+  }
+  const canopy=add(new THREE.CylinderGeometry(10,10,28,40,1,true,0,Math.PI),galleryGlass,0,6,0,pavilion);
+  canopy.rotation.set(Math.PI/2,0,Math.PI/2); canopy.castShadow=false;
+  for(const x of [-4.8,4.8]) hallBox(x,0.025,0,0.09,0.025,28,galleryGold);
+  const exhibitNames=['Creativity','Curiosity','Kindness','Courage','Responsibility','Growth','Community garden','Planetarium'];
+  for(let j=0;j<6;j++) {
+    const x=j<3?-8:8,z=[-8,0,8][j%3];
+    hallBox(x,1.16,z,1.85,0.12,1.85,galleryIvory);
+    const sculpture=add(new THREE.TorusKnotGeometry(0.43,0.12,48,8,2,3),j%2?galleryGold:galleryDark,x,2.15,z,pavilion);
+    sculpture.rotation.set(0.3,j*0.7,0.4);
+    hallBox(x,1.28,z,1.55,0.06,1.55,galleryGlow);
+    const caption=labelSprite(exhibitNames[j]);caption.position.set(x,3.1,z);pavilion.add(caption);
+  }
+  const galleryTitle=labelSprite('Showcase Gallery · Inspiration');galleryTitle.position.set(0,5.6,-13.9);pavilion.add(galleryTitle);
+  // Give Grove: independent local exploration scene, no ledger mutations.
+  const grove = new THREE.Scene();
+  grove.background = new THREE.Color(0xa9d8c7);
+  grove.fog = new THREE.Fog(0xa9d8c7, 18, 48);
+  grove.add(new THREE.HemisphereLight(0xe9fff1,0x435c39,1.5));
+  const groveSun=new THREE.DirectionalLight(0xffe8b0,2); groveSun.position.set(8,14,5);grove.add(groveSun);
+  const gb=(x:number,y:number,z:number,w:number,h:number,d:number,m:any)=>add(new THREE.BoxGeometry(w,h,d),m,x,y,z,grove);
+  const moss=std(0x507d43), wood=std(0x70513a), leaf=std(0x347d51), leafLight=std(0x78a94e), paving=std(0xc8bfa3), rail=std(0xb8a16b,{metalness:0.5}), pond=std(0x389e9b,{roughness:0.22});
+  gb(0,-0.3,0,30,0.6,36,moss);gb(0,0.02,0,5,0.04,30,paving);
+  for(const x of [-8,8]) for(let j=0;j<5;j++){
+    const z=-13+j*6, h=6+(j%3);
+    add(new THREE.CylinderGeometry(0.38,0.85,h,12),wood,x,h/2,z,grove);
+    for(let k=0;k<4;k++){
+      const a=k*Math.PI/2+j; const crown=add(new THREE.SphereGeometry(2.2,14,10),k%2?leaf:leafLight,x+Math.cos(a)*1.3,h+0.4,z+Math.sin(a)*1.3,grove);crown.scale.y=0.7;
+    }
+  }
+  for(const x of [-4.5,4.5]){
+    gb(x,0.12,-4,3.4,0.24,8,wood);gb(x,0.27,-4,3.1,0.08,7.7,moss);
+    for(let j=0;j<8;j++){
+      const z=-7.3+j*0.95;add(new THREE.SphereGeometry(0.34,10,8),j%2?leaf:leafLight,x,0.58,z,grove);
+      add(new THREE.SphereGeometry(0.12,8,6),std(j%2?0xf4c56a:0xf0a9b8),x,0.9,z,grove);
+    }
+    gb(x,0.08,6,3.6,0.16,5,pond);
+    gb(x,1.6,6,3.8,0.2,1.5,wood);
+    for(const z of [5.3,6.7]) gb(x,2.05,z,3.8,0.08,0.08,rail);
+    for(const dx of [-1.7,1.7]) for(const z of [5.3,6.7]) gb(x+dx,1.0,z,0.13,2.1,0.13,rail);
+  }
+  const groveTitle=labelSprite('Give Grove · Generosity grows here');groveTitle.position.set(0,4,-12);grove.add(groveTitle);
+  for(const x of [-4,4]){
+    for(const dx of [-1.5,1.5]) gb(x+dx,1.5,-11,0.18,3,0.18,wood);
+    gb(x,3,-11,3.5,0.25,3,leaf);gb(x,0.5,-11,2.5,0.15,0.65,wood);
+  }
+  const grovePrompt=labelSprite('How could you help someone today?');grovePrompt.position.set(0,2.4,-11);grove.add(grovePrompt);
+  // Academy: local discovery campus, independent of classroom membership or rewards.
+  const academy=new THREE.Scene();
+  academy.background=new THREE.Color(0xb4d9ed); academy.fog=new THREE.Fog(0xb4d9ed,25,65);
+  academy.add(new THREE.HemisphereLight(0xffffff,0x52657c,1.6));
+  const academySun=new THREE.DirectionalLight(0xffe9c9,2.1); academySun.position.set(9,18,8); academy.add(academySun);
+  const ab=(x:number,y:number,z:number,w:number,h:number,d:number,m:any)=>add(new THREE.BoxGeometry(w,h,d),m,x,y,z,academy);
+  const ivory=std(0xe5e6df), alloy=std(0x42566c,{metalness:0.65}), blueGlass=std(0x80c9e9,{transparent:true,opacity:0.35,depthWrite:false}), aqua=glow(0x46d7ff,0.8), lawn=std(0x537f63);
+  ab(0,-0.3,0,34,0.6,38,lawn); ab(0,0.02,0,13,0.04,30,ivory);
+  for(const x of [-7.8,7.8]){
+    ab(x,0.15,-3,4.5,0.3,14,alloy);
+    for(const z of [-9,-5,-1,3]){
+      for(const dx of [-2,2]) ab(x+dx,2.2,z,0.22,4.4,0.22,alloy);
+      ab(x,4.4,z,4.5,0.22,0.3,alloy);
+    }
+    ab(x,4.6,-3,4.8,0.18,14,blueGlass);
+    ab(x,2.3,-10,4.5,4.4,0.2,blueGlass);
+    for(let j=0;j<3;j++) {ab(x,0.9,-7+j*4,2.8,0.16,1.4,ivory);ab(x,1.5,-7+j*4,1.8,0.8,0.12,aqua);}
+    const sign=labelSprite(x<0?'Science Laboratory':'Digital Library');sign.position.set(x,4.9,4);academy.add(sign);
+  }
+  ab(0,0.15,-15,10,0.3,5,alloy);
+  add(new THREE.SphereGeometry(4.8,32,16,0,Math.PI*2,0,Math.PI/2),blueGlass,0,0.4,-15,academy);
+  for(let j=0;j<4;j++){const ring=add(new THREE.TorusGeometry(4.8,0.065,8,48,Math.PI),alloy,0,0.4,-15,academy);ring.rotation.y=j*Math.PI/4;}
+  const planet=add(new THREE.SphereGeometry(1.25,24,16),std(0x438bd4),0,2.1,-15,academy);
+  const orbit=add(new THREE.TorusGeometry(1.8,0.08,8,48),aqua,0,2.1,-15,academy);orbit.rotation.x=1.15;
+  const academyTitle=labelSprite('Academy of Tomorrow · Planetarium');academyTitle.position.set(0,5.5,-12);academy.add(academyTitle);
+  const academyPrompt=labelSprite('What makes a planet orbit a star?');academyPrompt.position.set(0,2.8,-10);academy.add(academyPrompt);
+  for(const x of [-5.8,5.8]) for(let z=-8;z<=10;z+=6){ab(x,0.65,z,0.16,1.3,0.16,alloy);ab(x,1.32,z,0.36,0.18,0.36,aqua);}
+  let inAcademy=false;
+  let inGrove=false;
+  const hallAvatar = makePerson(avatarOptions.jacket[look.jacket],avatarOptions.skin[look.skin],1.1,look); pavilion.add(hallAvatar);
+  const hallCam = new THREE.PerspectiveCamera(60,1,0.1,100);
+  let inside = false;
+  const hallButton = document.createElement("button"); hallButton.className="pp3d-btn";
+  hallButton.textContent="Enter visitor pavilion";
+  hallButton.style.cssText="position:absolute;right:12px;top:42%;z-index:8;max-width:140px;";
+  wrap.appendChild(hallButton);
+  const groveButton=document.createElement("button"); groveButton.className="pp3d-btn";groveButton.textContent="Visit Give Grove";groveButton.style.cssText="position:absolute;right:12px;top:54%;z-index:8;max-width:140px;";wrap.appendChild(groveButton);
+  on(groveButton,"click",()=>{if(inside)return;inGrove=true;hallButton.click();if(!inside)inGrove=false;});
+  const styleButton=document.createElement("button"); styleButton.className="pp3d-btn"; styleButton.textContent="Avatar studio"; styleButton.style.cssText="position:absolute;left:12px;top:calc(32% + 56px);z-index:9"; wrap.appendChild(styleButton);
+  let closeStudio=()=>{};
+  cleanups.push(()=>closeStudio());
+  function releasePerson(g:any){g.traverse((o:any)=>{if(o.isMesh){if(o.geometry!==personSphere)o.geometry.dispose();o.material.dispose();}});}
+  function applyLook(target:any, next:Look){releasePerson(target);target.clear();const fresh=makePerson(avatarOptions.jacket[next.jacket],avatarOptions.skin[next.skin],1.1,next);while(fresh.children.length)target.add(fresh.children[0]);target.userData.personRig=fresh.userData.personRig;}
+  on(styleButton,"click",()=>{
+    const dialog=document.createElement("dialog");dialog.style.cssText="width:min(92vw,380px);max-height:85vh;overflow:auto;background:#101c30;color:white;border:1px solid #8bcbd3;border-radius:18px;padding:16px";
+    const heading=document.createElement("h2");heading.textContent="Character Creation Studio";dialog.appendChild(heading);
+    let draft={...look};const preview=new THREE.WebGLRenderer({antialias:true,alpha:true});preview.setSize(240,180);dialog.appendChild(preview.domElement);
+    const ps=new THREE.Scene();ps.add(new THREE.HemisphereLight(0xffffff,0x667788,2));const light=new THREE.DirectionalLight(0xffffff,2);light.position.set(3,5,4);ps.add(light);const pc=new THREE.PerspectiveCamera(35,240/180,0.1,30);pc.position.set(0,1.6,5.5);pc.lookAt(0,1.25,0);
+    const model=makePerson(avatarOptions.jacket[draft.jacket],avatarOptions.skin[draft.skin],1,draft);ps.add(model);
+    let frame=0;const tick=()=>{model.rotation.y+=0.012;preview.render(ps,pc);frame=requestAnimationFrame(tick);};
+    for(const k of Object.keys(defaults) as (keyof Look)[]){const label=document.createElement("label");label.style.cssText="display:flex;justify-content:space-between;margin:8px 0";label.textContent=k;const select=document.createElement("select");select.style.cssText="background:#26384b;color:white;padding:6px";avatarOptions[k].forEach((_,i)=>{const opt=document.createElement("option");opt.value=String(i);opt.textContent=k==="style"?["Classic","Curls","Ponytail"][i]:`Option ${i+1}`;select.appendChild(opt);});select.value=String(draft[k]);select.onchange=()=>{draft[k]=Number(select.value);applyLook(model,draft);};label.appendChild(select);dialog.appendChild(label);}
+    const save=document.createElement("button"),cancel=document.createElement("button");save.className=cancel.className="pp3d-btn";save.textContent="Save appearance";cancel.textContent="Cancel";dialog.append(save,cancel);wrap.appendChild(dialog);
+    closeStudio=()=>{cancelAnimationFrame(frame);releasePerson(model);preview.dispose();preview.forceContextLoss();dialog.remove();closeStudio=()=>{};};
+    save.onclick=()=>{look={...draft};applyLook(P,look);applyLook(hallAvatar,look);try{localStorage.setItem(lookKey,JSON.stringify(look));}catch{}closeStudio();};cancel.onclick=()=>closeStudio();dialog.oncancel=e=>{e.preventDefault();closeStudio();};dialog.showModal();tick();
+  });
+  const academyButton=document.createElement("button"); academyButton.className="pp3d-btn";academyButton.textContent="Visit Academy";academyButton.style.cssText="position:absolute;right:12px;top:66%;z-index:8;max-width:140px;";wrap.appendChild(academyButton);
+  on(academyButton,"click",()=>{if(inside)return;inAcademy=true;hallButton.click();if(!inside)inAcademy=false;});
+  // Unified travel directory. District travel uses ordinary movement and existing gates.
+  const travel = document.createElement("button");
+  travel.className="pp3d-btn alt"; travel.textContent="Explore worlds";
+  travel.style.cssText="position:absolute;right:12px;top:32%;z-index:8;max-width:140px";
+  wrap.appendChild(travel);
+  const directory=document.createElement("div");
+  directory.style.cssText="display:none;position:absolute;inset:0;z-index:25;background:#060312f5;color:white;padding:calc(14px + env(safe-area-inset-top)) 14px;touch-action:pan-y;overflow:auto;overscroll-behavior:contain";
+  directory.setAttribute("role","dialog");directory.setAttribute("aria-label","Explore worlds");wrap.appendChild(directory);
+  // Scenic ride uses a separate camera; the avatar and ledger never move.
+  let riding=false, rideElapsed=0;
+  let reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let soundVolume = 0.65, vibration = false, stepClock = 0;
+  const sensory = document.createElement("button"); sensory.className="pp3d-btn alt"; sensory.textContent="Settings";
+  sensory.style.cssText="position:absolute;left:12px;top:32%;z-index:8;min-height:44px"; wrap.appendChild(sensory);
+  const settings = document.createElement("dialog"); settings.style.cssText="background:#102535;color:white;border:1px solid #75a9a8;border-radius:16px;padding:20px;max-width:85vw";
+  settings.innerHTML='<h3>Immersion settings</h3><label>Weather <select name="weather" style="background:#102535;padding:8px"><option value="auto">Day cycle</option><option value="clear">Clear</option><option value="rain">Light rain</option></select></label><br><label>Sound volume <input type="range" min="0" max="100" value="65" aria-label="Sound volume"></label><p><label><input type="checkbox" name="vibration"> Enable vibration</label></p><p><label><input type="checkbox" name="motion"> Reduce motion (disable scenic rides)</label></p><button class="pp3d-btn">Done</button>';
+  wrap.appendChild(settings);
+  const weather = settings.querySelector<HTMLSelectElement>('[name=weather]')!;
+  // A single line batch follows the active camera, including the train.
+  const drops = new Float32Array((compactGPU ? 440 : 900) * 6);
+  const rainGeo = new THREE.BufferGeometry();
+  const rainLines = new THREE.BufferAttribute(drops, 3);
+  rainGeo.setAttribute("position", rainLines);
+  const rainMaterial = new THREE.LineBasicMaterial({
+    color: 0xbddcff, transparent: true, depthWrite: false,
+  });
+  const rain = new THREE.LineSegments(rainGeo, rainMaterial);
+  rain.frustumCulled = false;
+  scene.add(rain);
+  const cloud = new THREE.Color(0x52697e);
+  function updateWeather(dt: number, day: number) {
+    const intensity = weather.value === "rain" ? 1 : weather.value === "clear" ? 0 :
+      Math.max(0, 1 - Math.abs(day - 0.42) * 14);
+    rain.visible = intensity > 0 && !reducedMotion;
+    sun.intensity *= 1 - intensity * 0.62;
+    bgColor.lerp(cloud, intensity * 0.8);
+    scene.fog.color.copy(bgColor);
+    scene.fog.far = 200 - 110 * intensity;
+    if (!rain.visible) return;
+    const eye = riding ? rideCam.position : cam.position;
+    rainMaterial.opacity = intensity * 0.45;
+    for (let i = 0; i < drops.length; i += 6) {
+      if (drops[i+1] <= 0 || Math.abs(drops[i]-eye.x) > 15 || Math.abs(drops[i+2]-eye.z) > 15) {
+        drops[i] = eye.x + Math.random()*30 - 15;
+        drops[i+1] = drops[i+1] === 0 ? Math.random()*(eye.y+10) : eye.y+10;
+        drops[i+2] = eye.z + Math.random()*30 - 15;
+      }
+      drops[i] += dt * 1.5;
+      drops[i+1] -= dt * 16;
+      drops[i+3] = drops[i] + 0.04;
+      drops[i+4] = drops[i+1] - 0.43;
+      drops[i+5] = drops[i+2];
+    }
+    rainLines.needsUpdate = true;
+  }
+  const volumeInput=settings.querySelector<HTMLInputElement>('input[type=range]')!;
+  const vibrationInput=settings.querySelector<HTMLInputElement>('[name=vibration]')!;
+  const motionInput=settings.querySelector<HTMLInputElement>('[name=motion]')!; motionInput.checked=reducedMotion;
+  const applySensory=()=>{soundVolume=Number(volumeInput.value)/100;vibration=vibrationInput.checked;reducedMotion=motionInput.checked;sfx.settings(soundVolume,vibration);};
+  on(sensory,"click",()=>{resetStick();walkTarget=null;autoPilot=false;sfx.unlock();settings.showModal();});
+  on(settings,"input",applySensory); on(settings.querySelector("button")!,"click",()=>settings.close());
+  on(document,"visibilitychange",()=>sfx.settings(soundVolume,vibration));
+  function sensoryStep(dt:number,moving:boolean,rail=false){if(!moving||document.hidden||settings.open){stepClock=0;return;}stepClock+=dt;if(stepClock>(rail?0.55:0.38)){stepClock=0;if(rail)sfx.rail();else sfx.step();}}
+
+  const rideCam=new THREE.PerspectiveCamera(65,1,0.1,300);
+  const rideBar=document.createElement("div");rideBar.style.cssText="display:none;position:absolute;inset:0;z-index:30;pointer-events:auto;background:transparent";
+  const rideStatus=document.createElement("p");rideStatus.style.cssText="position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#102535;color:white;padding:12px;border-radius:12px;white-space:nowrap";
+  const exitRide=document.createElement("button");exitRide.className="pp3d-btn";exitRide.textContent="End scenic ride";exitRide.style.cssText="position:absolute;bottom:24px;left:50%;transform:translateX(-50%);min-height:44px";
+  rideBar.append(rideStatus,exitRide);wrap.appendChild(rideBar);
+  function stopRide(){riding=false;rideBar.style.display="none";resetStick();walkTarget=null;travel.focus();}
+  on(exitRide,"click",stopRide);
+  function startRide(){if(reducedMotion){say("Scenic rides are disabled in reduced motion settings.");return;}if(inside||shiftActive||liveOn||$("pp3d-modal").style.display==="flex")return;resetStick();walkTarget=null;autoPilot=false;rideElapsed=0;riding=true;rideBar.style.display="block";exitRide.focus();}
+  const closeDirectory=()=>{directory.style.display="none";travel.focus();};
+  on(travel,"click",()=>{
+    if(inside||shiftActive||liveOn||$("pp3d-modal").style.display==="flex"){say("Finish your current activity before traveling.");return;}
+    directory.replaceChildren();
+    const content=document.createElement("div");content.style.cssText="max-width:440px;margin:auto;display:grid;gap:8px;padding-bottom:56px";directory.appendChild(content);
+    const title=document.createElement("h2");title.textContent="PillarPath · Explore worlds";title.style.cssText="font-size:20px;color:white";content.appendChild(title);
+    const item=(name:string,action:()=>void)=>{const b=document.createElement("button");b.className="pp3d-btn alt";b.style.cssText="min-height:44px;text-align:left";b.textContent=name;content.appendChild(b);b.addEventListener("click",action);};
+    item("Close directory",closeDirectory);
+    item("Educational adventures · Practice missions",()=>{
+      content.replaceChildren();
+      const heading=document.createElement("h2");heading.textContent="Adventure journal · Practice only";content.appendChild(heading);
+      const note=document.createElement("p");note.textContent="Explore decisions without earning Units or unlocking worlds.";content.appendChild(note);
+      item("Back to worlds",()=>travel.click());
+      adventures.forEach(a=>item(a.world+(a.district!==undefined&&!isOpen(a.district)?" · Locked":" · Challenge"),()=>{
+        if(a.district!==undefined&&!isOpen(a.district)){say(DIST[a.district].gate||"Destination locked");return;}
+        content.replaceChildren();
+        const q=document.createElement("h2");q.textContent=a.world;content.appendChild(q);
+        const prompt=document.createElement("p");prompt.textContent=a.question;content.appendChild(prompt);
+        const feedback=document.createElement("p");feedback.setAttribute("role","status");
+        a.choices.forEach((choice,i)=>item(choice,()=>{feedback.textContent=i===a.correct?"Well done! "+a.explanation:"Try again. Think about the question.";}));
+        content.appendChild(feedback);
+        item("Return to adventure journal",()=>{travel.click();const b=Array.from(directory.querySelectorAll("button")).find(x=>x.textContent?.startsWith("Educational adventures"));b?.click();});
+        item("Close and explore",closeDirectory);
+      }));
+    });
+    item("Pillar Transit · Scenic city ride",()=>{closeDirectory();startRide();});
+    for(const i of [0,1,3,2,4]){
+      item(DIST[i].n+(isOpen(i)?" · Walk there":" · Locked"),()=>{
+        if(!isOpen(i)){closeDirectory();say(DIST[i].gate||"Destination locked");return;}
+        if(inside||shiftActive||liveOn||$("pp3d-modal").style.display==="flex"){closeDirectory();return;}
+        closeDirectory();autoPilot=false;resetStick();
+        const z=zones[i];walkTarget={x:z.x,z:z.z};drawPanel();drawHud();say("Walking to "+DIST[i].n);
+      });
+    }
+    item("Showcase Gallery · Visitor pavilion",()=>{closeDirectory();hallButton.click();});
+    item("Give Grove",()=>{closeDirectory();groveButton.click();});
+    item("Academy of Tomorrow",()=>{closeDirectory();academyButton.click();});
+    item("Return to Pillar Plaza center",()=>{closeDirectory();autoPilot=false;resetStick();walkTarget={x:0,z:0};drawPanel();drawHud();});
+    resetStick();walkTarget=null;autoPilot=false;directory.style.display="block";
+    (content.querySelector("button") as HTMLButtonElement)?.focus();
+  });
+  // Keep the directory as the sole entry control; the pavilion button becomes an exit.
+  hallButton.style.display="none";groveButton.style.display="none";academyButton.style.display="none";
+  // Local educational exhibits: no ledger, rank or reward mutations.
+  const exhibitLessons = [
+    'Imagine a new use for an everyday object. What would you invent?',
+    'Choose something you do not understand yet. What question could you ask?',
+    'Think of a small action that could make someone feel included.',
+    'Think of a safe challenge you could try even if you feel nervous.',
+    'Choose one promise you can keep today. How will you remember it?',
+    'Name one skill you have improved through practice.',
+    'A garden has six baskets of food. Two families need one basket each and a third needs four. How could you share all six according to need?',
+    'Gravity pulls a planet toward its star while the planet moves forward. Trace a curved orbit with your finger. Which way would the planet travel if gravity vanished?'
+  ];
+  const exhibitButton=document.createElement('button');
+  exhibitButton.className='pp3d-btn';
+  exhibitButton.style.cssText='display:none;position:absolute;left:50%;transform:translateX(-50%);top:18%;z-index:8;min-height:44px;max-width:85%';
+  wrap.appendChild(exhibitButton);
+  const lessonPanel=document.createElement('section');
+  lessonPanel.setAttribute('role','dialog');lessonPanel.setAttribute('aria-label','Exhibit reflection');
+  lessonPanel.style.cssText='display:none;position:absolute;inset:12% 8% auto;z-index:10;background:#102535;color:white;padding:18px;border:1px solid #c9a96b;border-radius:16px;max-height:65%;overflow:auto';
+  const lessonTitle=document.createElement('h2'),lessonText=document.createElement('p'),lessonClose=document.createElement('button');
+  lessonClose.className='pp3d-btn';lessonClose.textContent='Continue exploring';lessonClose.style.cssText='margin-top:16px;min-height:44px';
+  lessonPanel.append(lessonTitle,lessonText,lessonClose);wrap.appendChild(lessonPanel);
+  let nearbyExhibit=-1;
+  on(exhibitButton,'click',()=>{if(!inside||nearbyExhibit<0)return;resetStick();walkTarget=null;lessonTitle.textContent=exhibitNames[nearbyExhibit];lessonText.textContent=exhibitLessons[nearbyExhibit];lessonPanel.style.display='block';lessonClose.focus();});
+  on(lessonClose,'click',()=>{lessonPanel.style.display='none';exhibitButton.focus();});
+  let savedView = {yaw:0,pitch:0,dist:13};
+  on(hallButton,"click",()=>{
+    if(!inside && (shiftActive || liveOn || $("pp3d-modal").style.display === "flex")) {say("Finish your current activity or turn off Live before visiting.");return;}
+    lessonPanel.style.display='none';exhibitButton.style.display='none';nearbyExhibit=-1;
+    inside=!inside; walkTarget=null; autoPilot=false; resetStick();
+    if(inside){if(inAcademy)academy.add(hallAvatar);else if(inGrove)grove.add(hallAvatar);else pavilion.add(hallAvatar);academyButton.style.display="none";groveButton.style.display="none";savedView={yaw,pitch,dist};yaw=0;pitch=0.3;dist=7;hallAvatar.position.set(0,0,10);hallCam.position.set(0,5,14);panel.style.visibility="hidden";hud.style.visibility="hidden";}
+    else {inAcademy=false;academyButton.style.display="";inGrove=false;groveButton.style.display="";pavilion.add(hallAvatar);({yaw,pitch,dist}=savedView);panel.style.visibility="";hud.style.visibility="";drawPanel();drawHud();}
+    hallButton.textContent=inside?"Exit to Pillar Plaza":"Enter visitor pavilion";
+    hallButton.style.display=inside?"":"none";travel.style.display=inside?"none":"";groveButton.style.display="none";academyButton.style.display="none";
+  });
   // Doubtlings — King's Emotion Codex as living wisps. Naming a feeling makes it smaller.
   interface Wisp { emo: Emotion; g: any; core: any; halo: any; tx: number; tz: number; whisperCd: number; facedCd: number }
   const wisps: Wisp[] = [];
@@ -1412,6 +2096,30 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       caches.push(c);
     }
   }
+  let stickX = 0, stickZ = 0, stickId: number | null = null;
+  const stick = document.createElement("div");
+  stick.className = "pp3d-stick";
+  stick.setAttribute("aria-label", "Touch movement joystick");
+  stick.innerHTML = "<i></i>";
+  wrap.appendChild(stick);
+  const knob = stick.firstElementChild as HTMLElement;
+  const resetStick = () => { stickId = null; stickX = stickZ = 0; knob.style.transform = ""; };
+  const moveStick = (e: PointerEvent) => {
+    if (e.pointerId !== stickId) return;
+    const r = stick.getBoundingClientRect();
+    const x = e.clientX - r.left - r.width / 2, z = e.clientY - r.top - r.height / 2;
+    const scale = Math.max(34, Math.hypot(x,z));
+    stickX = x / scale; stickZ = z / scale;
+    knob.style.transform = `translate(${stickX * 34}px,${stickZ * 34}px)`;
+  };
+  on(stick, "pointerdown", (e: PointerEvent) => {
+    if (stickId !== null) return;
+    stickId = e.pointerId; stick.setPointerCapture(e.pointerId);
+    sfx.unlock(); hideHint(); moveStick(e);
+  });
+  on(stick, "pointermove", moveStick);
+  for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) on(stick, event, (e: PointerEvent) => { if (e.pointerId === stickId) resetStick(); });
+  on(window, "blur", () => { resetStick(); Object.keys(keys).forEach(k => keys[k] = 0); });
   let hintHidden = false;
   const hideHint = () => {
     if (hintHidden) return;
@@ -1427,7 +2135,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     downPos = [e.clientX, e.clientY];
   });
   on(cv, "pointermove", (e: PointerEvent) => {
-    if (e.pointerId === oid && last) {
+    if (e.pointerId === oid && last && pinch.size < 2) {
       yaw -= (e.clientX - last[0]) * 0.006;
       pitch = Math.max(0.1, Math.min(1.2, pitch + (e.clientY - last[1]) * 0.005));
       last = [e.clientX, e.clientY];
@@ -1435,12 +2143,12 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   });
   const oend = (e: PointerEvent) => {
     if (e.pointerId === oid) {
-      if (downPos && Math.hypot(e.clientX - downPos[0], e.clientY - downPos[1]) < 10 && !autoPilot) {
+      if (e.type === "pointerup" && pinch.size < 2 && downPos && Math.hypot(e.clientX - downPos[0], e.clientY - downPos[1]) < 10 && !autoPilot) {
         // a short tap (not a drag): walk to the tapped ground point
         const rect = cv.getBoundingClientRect();
         (ndc as any).x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         (ndc as any).y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-        raycaster.setFromCamera(ndc as any, cam);
+        raycaster.setFromCamera(ndc as any, inside ? hallCam : cam);
         if (raycaster.ray.intersectPlane(groundPlane, hitP)) {
           const r = Math.hypot(hitP.x, hitP.z);
           const cl = r > 145 ? 145 / r : 1;
@@ -1463,6 +2171,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   on(cv, "pointerdown", (e: PointerEvent) => {
     pinch.set(e.pointerId, [e.clientX, e.clientY]);
     if (pinch.size === 2) {
+      downPos = null;
       const [a, b] = [...pinch.values()];
       pinchDist = Math.hypot(a[0] - b[0], a[1] - b[1]);
     }
@@ -1490,7 +2199,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     if (e.gamma == null || e.beta == null) return;
     if (!tiltHas) {
       tiltHas = true;
-      tiltOn = true;
+      // Tilt remains opt-in to prevent involuntary camera movement.
       drawPanel();
     }
     if (!tiltOn) return;
@@ -1509,7 +2218,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     const p = Math.max(0, prosp());
     const tier = [...TIERS].reverse().find((t) => p >= t[0])![1];
     hud.innerHTML =
-      `<span class="pp3d-chip">🪙 ${api.getBalance()} Units</span>` +
+      `<span class="pp3d-chip">${SAVE_KEY === "plaza-preview-v1" ? "Practice · No Units" : "🪙 " + api.getBalance() + " Units"}</span>` +
       `<span class="pp3d-chip">🏙️ ${p} · ${tier}</span>` +
       `<span class="pp3d-chip">🎖️ ${api.getRank()}</span>` +
       `<span class="pp3d-chip">Trust${bar(S.trust, "#4ade80")} Courage${bar(S.courage, "#fb923c")}</span>` +
@@ -1600,8 +2309,8 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   function runTutorial() {
     if (S.tutorial >= 5) return;
     const steps = [
-      { t: "Welcome to Pillar Plaza", d: "A living world that grows when you get better at real life. Tap the ground to walk, or use WASD keys. Everything else — Crew, Codex, Live, settings — lives behind the ☰ Menu button, so the plaza stays calm and clean." },
-      { t: "Six districts, six values", d: "Walk to a district and take a quest. Good choices grow Trust and heal blight. Maya, Jay and Sam patrol the paths under glowing beacons — and your crew can join your plaza to help!" },
+      { t: "Welcome to Pillar Plaza", d: "Tap the ground or use the joystick to walk. Drag to turn the camera. Choose Explore worlds for destinations, practice missions and a scenic ride." },
+      { t: "Explore eight worlds", d: "Walk to a district and take a quest. Good choices grow Trust and heal blight. Maya, Jay and Sam patrol the paths under glowing beacons — and your crew can join your plaza to help!" },
       { t: "Real life powers the plaza", d: "Real chores and saving open Vault Mountain and Market Harbor — and grow Family Bond 💜, which unlocks Pillar powers like free builds." },
       { t: "Name the Doubtlings \u{1F32B}\uFE0F", d: "Glowing wisps drift through the plaza — Doubt, Impulse, Loneliness and their kin. Walk up to one, hear its whisper, then face it with the truth. Naming a feeling makes it smaller. +1 Courage each time." },
       { t: "Tilt, sound and Shift 🌀", d: "Tilt your phone to look around, and listen — water and birds come from their direction. With Courage, Shift into a parallel district for bigger rewards and bigger risk." },
@@ -1625,7 +2334,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
    * characters glide between heartbeats so motion looks real-time. */
   interface LivePeer {
     childId: number; name: string; avatar: string; kind: string;
-    g: any; tx: number; tz: number; tface: number; hiT: number; lastActionAt: number;
+    g: any; tx: number; tz: number; tface: number; hiT: number; conversing?: boolean; lastActionAt: number;
   }
   let liveOn = false;
   let liveSyncT = 0;
@@ -1685,6 +2394,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   }
   function stepLivePeers(dt: number, t: number) {
     livePeers.forEach((lp) => {
+      animatePerson(lp.g, t * 8 + lp.childId, lp.hiT <= 0 && Math.hypot(lp.tx-lp.g.position.x,lp.tz-lp.g.position.z)>0.05, dt);
       if (lp.hiT > 0) {
         lp.hiT = Math.max(0, lp.hiT - dt);
         const p = 1 - lp.hiT / 1.2;
@@ -1840,12 +2550,15 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     },
     talkNpc(k: number) {
       const npc = NPCS[k];
-      if (!npc) return;
+      const walker = npcWalkers[k];
+      if (!npc || !walker || Math.hypot(P.position.x - walker.g.position.x, P.position.z - walker.g.position.z) >= 5.5) return;
+      activeConversation = k;
+      const personality = NPC_PERSONALITIES[k];
       sfx.click();
       sfx.buzz(15);
       dailyTick("talks");
       floatText(`${npc.icon} ${npc.name}!`, "#7b2fff");
-      const q = npc.qs[Math.floor(Math.random() * npc.qs.length)];
+      const q = npc.qs[npcQuestionCursor[k]++ % npc.qs.length];
       const mem = S.npcMem[npc.name];
       const memLine = mem && NPC_MEMORY[npc.name]
         ? `<p style="opacity:.8"><i>${NPC_MEMORY[npc.name][mem]}</i></p>`
@@ -1853,7 +2566,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       const o: [string, number][] = [[q.g, 1], [q.b, 0]];
       if (Math.random() < 0.5) o.reverse();
       modal(
-        `<h3>${npc.icon} ${npc.name}</h3>` + memLine + `<p>${q.t}</p>` +
+        `<h3>${npc.icon} ${npc.name}</h3><p><strong>${personality.role}</strong></p><p>${plazaNight ? personality.night : personality.day}</p>` + memLine + `<p>${q.t}</p>` +
           o.map(([t, g]) => `<button class="pp3d-btn" onclick="__pp3d.ans(${npc.district},${g},${k})">${t}</button>`).join("") +
           `<button class="pp3d-btn alt" onclick="__pp3d.close()">Bye!</button>`,
       );
@@ -2179,7 +2892,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       S.tutorial++;
       save();
       closeM();
-      if (S.tutorial < 5) setTimeout(runTutorial, 380);
+      if (S.tutorial < 5) runTutorial();
     },
     toggleAuto() {
       autoPilot = !autoPilot;
@@ -2244,8 +2957,8 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   on(window, "resize", resize);
   resize();
 
-  const skyDay = new THREE.Color(0x16245e);
-  const skyDusk = new THREE.Color(0x6a3aa0);
+  const skyDay = new THREE.Color(0x9dc9df);
+  const skyDusk = new THREE.Color(0xb98086);
   const skyNight = new THREE.Color(0x05051a);
   const tmpC = new THREE.Color();
   let T = 0.25;
@@ -2260,6 +2973,29 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     raf = requestAnimationFrame(loop);
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.elapsedTime;
+    if (document.hidden || settings.open || directory.style.display === "block" ||
+        wrap.querySelector("dialog[open]") || $("pp3d-modal").style.display === "flex") return;
+    if(inside){
+      const paused=lessonPanel.style.display==='block';
+      const ix=paused?0:(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0)+stickX;
+      const iz=paused?0:(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0)+stickZ;
+      let dx=ix*Math.cos(yaw)+iz*Math.sin(yaw), dz=-ix*Math.sin(yaw)+iz*Math.cos(yaw);
+      if(Math.hypot(ix,iz)>0.08) walkTarget=null;
+      else if(walkTarget){dx=Math.max(-6,Math.min(6,walkTarget.x))-hallAvatar.position.x;dz=Math.max(-12,Math.min(12,walkTarget.z))-hallAvatar.position.z; if(Math.hypot(dx,dz)<0.25){walkTarget=null;dx=dz=0;}}
+      const len=Math.hypot(dx,dz), step=Math.min(5*dt,len);
+      if(len>0.08){hallAvatar.position.x=Math.max(-6,Math.min(6,hallAvatar.position.x+dx/len*step));hallAvatar.position.z=Math.max(-12,Math.min(12,hallAvatar.position.z+dz/len*step));hallAvatar.rotation.y=Math.atan2(dx,dz);}
+      animatePerson(hallAvatar,t*7,len>0.08,dt);
+      sensoryStep(dt,len>0.08); sfx.updateAmbience(10000,10000,yaw,0);
+      const hp=hallAvatar.position, hd=Math.min(8,dist);
+      nearbyExhibit=-1;
+      if (inAcademy || inGrove) nearbyExhibit = inAcademy ? 7 : 6;
+      else {let best=3.5;for(let j=0;j<6;j++){const distance=Math.hypot(hp.x-(j<3?-8:8),hp.z-[-8,0,8][j%3]);if(distance<best){best=distance;nearbyExhibit=j;}}}
+      exhibitButton.style.display=nearbyExhibit>=0&&!paused?'':'none';
+      if(nearbyExhibit>=0)exhibitButton.textContent='Explore '+exhibitNames[nearbyExhibit];
+      hallCam.aspect=cam.aspect;hallCam.updateProjectionMatrix();
+      hallCam.position.lerp(new THREE.Vector3(Math.max(-9,Math.min(9,hp.x+Math.sin(yaw)*hd*Math.cos(pitch))),2+Math.sin(pitch)*hd,Math.max(-14,Math.min(14,hp.z+Math.cos(yaw)*hd*Math.cos(pitch)))),1-Math.exp(-dt*12));
+      hallCam.lookAt(hp.x,1.8,hp.z);if(inAcademy){planet.rotation.y=t*0.35;orbit.rotation.z=t*0.15;}rd.render(inAcademy?academy:inGrove?grove:pavilion,hallCam);return;
+    }
     T = (T + dt / 150) % 1;
     const ang = T * Math.PI * 2;
     const h = Math.sin(ang); // >0 day
@@ -2270,12 +3006,45 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     sun.target.position.copy(P.position);
     fv.copy(P.position);
     sun.position.add(fv);
-    sun.intensity = Math.max(0, h) * 1.1;
+    sun.intensity = Math.max(0, h) * 1.35;
+    sun.color.setHex(0xfff3df).lerp(new THREE.Color(0xffae70), dusk * 0.65);
+    rippleMap.offset.set(t*0.018 % 1,t*0.011 % 1);
     hemi.intensity = 0.25 + Math.max(0, h) * 0.6;
     tmpC.copy(h > 0 ? skyDay : skyNight).lerp(skyDusk, dusk * 0.8);
     bgColor.copy(tmpC);
-    (scene.fog as any).color.copy(tmpC);
+    updateWeather(dt, T);
 
+    for(let i=0;i<trains.length;i++){
+      const a=t*0.085+i*Math.PI;
+      trains[i].position.set(Math.sin(a)*railRadius,railHeight+0.2,Math.cos(a)*railRadius);
+      trains[i].rotation.y=Math.PI/2+a;
+      // Local +Z follows the tangent (cos(a), -sin(a)).
+    }
+    if(riding){
+      rideElapsed+=dt; sensoryStep(dt,true,true); sfx.updateAmbience(rideCam.position.x,rideCam.position.z,yaw,1);
+      const a=t*0.085;
+      rideCam.aspect=cam.aspect;rideCam.updateProjectionMatrix();
+      rideCam.position.set(Math.sin(a)*(railRadius+0.9),railHeight+3.1,Math.cos(a)*(railRadius+0.9));
+      rideCam.lookAt(Math.sin(a+0.32)*railRadius,railHeight-1.5,Math.cos(a+0.32)*railRadius);
+      rideStatus.textContent="Pillar Transit · "+Math.max(0,Math.ceil(2*Math.PI/0.085-rideElapsed))+"s remaining";
+      rd.render(scene,rideCam);
+      if(rideElapsed>=2*Math.PI/0.085)stopRide();
+      return;
+    }
+    // Ballistic fountain arcs, animated in world space with one draw call.
+    for (let i = 0; i < fountainCount; i++) {
+      const basin = Math.floor(i / 40);
+      const a = (basin + 0.5) * Math.PI / 3;
+      const phase = (t * 0.75 + (i % 40) / 40) % 1;
+      const angle = i * 2.399963;
+      const radius = phase * 1.65;
+      fountainPositions[i*3] = Math.sin(a)*11 + Math.cos(angle)*radius;
+      fountainPositions[i*3+1] = 1.55 + 2.8*phase - 3.75*phase*phase;
+      fountainPositions[i*3+2] = Math.cos(a)*11 + Math.sin(angle)*radius;
+    }
+    fountainGeo.attributes.position.needsUpdate = true;
+    windowLight.emissiveIntensity = 0.12 + night * 0.85 + dusk * 0.25;
+    lanternMat.emissiveIntensity = 0.35 + night * 1.25 + dusk * 0.4;
     // night dressing
     starMat.opacity = night;
     moonMat.opacity = night * 0.95;
@@ -2301,15 +3070,16 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
 
     // movement
     const ix =
-      (keys.d || keys.arrowright ? 1 : 0) - (keys.a || keys.arrowleft ? 1 : 0);
+      (keys.d || keys.arrowright ? 1 : 0) - (keys.a || keys.arrowleft ? 1 : 0) + stickX;
     const iz =
-      (keys.s || keys.arrowdown ? 1 : 0) - (keys.w || keys.arrowup ? 1 : 0);
+      (keys.s || keys.arrowdown ? 1 : 0) - (keys.w || keys.arrowup ? 1 : 0) + stickZ;
     const l = Math.hypot(ix, iz);
     let nx = ix, nz = iz;
     if (l > 1) {
       nx /= l;
       nz /= l;
     }
+    if (l > 0.08 && autoPilot) { autoPilot = false; drawPanel(); drawHud(); }
     if (autoPilot) {
       // guided tour: walks between open districts, pausing at each
       if (autoPause > 0) {
@@ -2380,8 +3150,20 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       P.position.z *= 150 / pr;
     }
     P.rotation.y = face;
-    head.position.y = 2.1 + Math.sin(bob) * 0.05 * vel;
-    // people: NPCs patrol, neighbors stroll, crew members wander
+    animatePerson(P, bob, vel > 0, dt);
+    sensoryStep(dt,vel>0);
+    // Mentors pause and face the player while a conversation is open.
+    plazaNight = h <= 0;
+    if ($("pp3d-modal").style.display !== "flex") activeConversation = -1;
+    npcWalkers.forEach((w, k) => {
+      w.conversing = k === activeConversation;
+      if (w.conversing) {
+        const angle = Math.atan2(P.position.x - w.g.position.x, P.position.z - w.g.position.z);
+        const delta = angle - w.g.rotation.y;
+        w.g.rotation.y += Math.atan2(Math.sin(delta), Math.cos(delta)) * Math.min(1, dt * 8);
+      }
+      w.speed = NPC_PERSONALITIES[k].speed * (plazaNight ? 0.65 : 1);
+    });
     stepWalkers(dt, t);
     // live peers glide toward their latest heartbeat; sync every ~2s
     stepLivePeers(dt, t);
@@ -2393,7 +3175,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     citizenChatCd -= dt;
     if (citizenChatCd <= 0) {
       const nearCitizen = citizenWalkers.some((w) => Math.hypot(P.position.x - w.g.position.x, P.position.z - w.g.position.z) < 4.5);
-      if (nearCitizen) {
+      if (nearCitizen && $("pp3d-modal").style.display !== "flex") {
         citizenChatCd = 18;
         say(CITIZEN_LINES[Math.floor(Math.random() * CITIZEN_LINES.length)]);
       } else {
@@ -2555,13 +3337,14 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     const ey = yaw + (tiltOn ? tiltYawSm : 0);
     const ep = Math.max(0.1, Math.min(1.2, pitch + (tiltOn ? tiltPitchSm : 0)));
     const tx = P.position.x, ty = 2, tz = P.position.z;
-    cam.position.set(
+    cam.position.lerp(new THREE.Vector3(
       tx + Math.sin(ey) * Math.cos(ep) * dist,
       ty + Math.sin(ep) * dist,
       tz + Math.cos(ey) * Math.cos(ep) * dist,
-    );
+    ), 1 - Math.exp(-dt * 12));
     cam.lookAt(tx, ty, tz);
     cam.rotation.z = shiftActive ? Math.sin(performance.now() * 0.0018) * 0.07 : 0;
+    if (compactGPU) { rd.shadowMap.autoUpdate = false; rd.shadowMap.needsUpdate = frame % 4 === 1; }
     rd.render(scene, cam);
   }
 
@@ -2571,11 +3354,9 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   rebuild();
   drawHud();
   drawPanel();
+  cam.position.set(P.position.x, 8, P.position.z + 13);
   loop();
-  setTimeout(() => say("👋 Welcome to Pillar Plaza! Follow the glowing beacons to meet Maya, Jay and Sam."), 600);
-  setTimeout(() => {
-    if (S.tutorial < 5) runTutorial();
-  }, 1100);
+  if (S.tutorial < 5) runTutorial();
 
   return () => {
     if (liveOn) {
@@ -2587,6 +3368,19 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     sfx.stopAmbience();
     if (window.__pp3d) delete window.__pp3d;
     try {
+      const disposed = new Set<any>();
+      academy.traverse((o:any)=>{for(const r of [o.geometry,...(Array.isArray(o.material)?o.material:[o.material])]){if(r&&!disposed.has(r)){disposed.add(r);if(r.map)r.map.dispose();r.dispose();}}});
+      grove.traverse((o:any)=>{for(const r of [o.geometry,...(Array.isArray(o.material)?o.material:[o.material])]){if(r&&!disposed.has(r)){disposed.add(r);if(r.map)r.map.dispose();r.dispose();}}});
+      pavilion.traverse((o:any)=>{for(const r of [o.geometry,...(Array.isArray(o.material)?o.material:[o.material])]){if(r&&!disposed.has(r)){disposed.add(r);if(r.map)r.map.dispose();r.dispose();}}});
+      transit.traverse((o:any)=>{for(const r of [o.geometry,...(Array.isArray(o.material)?o.material:[o.material])]){if(r&&![facade].includes(r)&&!disposed.has(r)){disposed.add(r);if(r.map)r.map.dispose();r.dispose();}}});
+      architectureGeometry.dispose();
+      for (const material of [facade, glazing, frameMaterial, windowLight]) material.dispose();
+      rainGeo.dispose();
+      rainMaterial.dispose();
+      fountainGeo.dispose();
+      fountainMat.dispose();
+      materialMaps.forEach(tex=>tex.dispose());
+      reflection.dispose();
       rd.dispose();
     } catch {
       /* noop */
@@ -2596,7 +3390,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
 }
 
 /* ---------------- React wrapper ---------------- */
-export function PillarPlaza3D({ onExit }: { onExit: () => void }) {
+export function PillarPlaza3D({ onExit, practice = false }: { onExit: () => void; practice?: boolean }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [errMsg, setErrMsg] = useState("");
@@ -2610,6 +3404,7 @@ export function PillarPlaza3D({ onExit }: { onExit: () => void }) {
   const [passBusy, setPassBusy] = useState(false);
 
   useEffect(() => {
+    const SAVE_KEY = practice ? "plaza-preview-v1" : scopedStorageKey("pillar-plaza-3d");
     let cleanup: (() => void) | null = null;
     let cancelled = false;
     // --- Plaza server link: the game and the app work as one. ---
@@ -2697,8 +3492,9 @@ export function PillarPlaza3D({ onExit }: { onExit: () => void }) {
       };
     })();
     const api: PlazaApi = {
-      getBalance: () => useLedger.getState().balance,
+      getBalance: () => practice ? 0 : useLedger.getState().balance,
       spend: (n, note) => {
+        if (practice) return false;
         const ok = !useLedger.getState().debitUnits(n, note);
         if (ok && serverChildId != null) {
           const amount = Math.max(1, Math.floor(n));
@@ -2711,6 +3507,7 @@ export function PillarPlaza3D({ onExit }: { onExit: () => void }) {
         return ok;
       },
       earn: async (n, note, cap) => {
+        if (practice) return false;
         const amt = Math.max(1, Math.floor(n));
         if (serverChildId != null) {
           try {
@@ -2734,9 +3531,10 @@ export function PillarPlaza3D({ onExit }: { onExit: () => void }) {
         useLedger.getState().creditUnits(amt, note);
         return true;
       },
-      getSaved: () => useLedger.getState().vault,
-      getChores: () => useLedger.getState().completedChoreIds.length,
+      getSaved: () => practice ? 0 : useLedger.getState().vault,
+      getChores: () => practice ? 0 : useLedger.getState().completedChoreIds.length,
       getRank: () => {
+        if (practice) return "Seedling";
         const s = useLedger.getState();
         const vaultPct = s.vaultTarget > 0 ? Math.min(1, s.vault / s.vaultTarget) : 0;
         const { rank } = rankForScore(
@@ -2745,6 +3543,7 @@ export function PillarPlaza3D({ onExit }: { onExit: () => void }) {
         return rank.name;
       },
       go: (screen) => {
+        if (practice) return onExit();
         useLedger.getState().setScreen(screen as any);
       },
     };
@@ -2752,12 +3551,13 @@ export function PillarPlaza3D({ onExit }: { onExit: () => void }) {
       // Server sync BEFORE the plaza reads its save: the newer of
       // cloud/local wins, so progress follows the kid across devices.
       try {
-        const d = await getPillarpathData();
+        const d = practice ? { children: [] } : await getPillarpathData();
         const child = d.children[0];
         if (child) {
-          serverChildId = child.id;
-          if (!cancelled) setMode("session");
           const st = await getPlazaServerState({ data: { childId: child.id } });
+          if (cancelled) return;
+          serverChildId = child.id;
+          setMode("session");
           const localRaw = localStorage.getItem(SAVE_KEY);
           let localTs = 0;
           try {
@@ -2796,7 +3596,7 @@ export function PillarPlaza3D({ onExit }: { onExit: () => void }) {
       // Kid-device pass: this device has no family session, but a parent
       // issued a pass for this kid. Connects the same plaza surface —
       // server economy, cloud save, crew, Live — scoped to one child.
-      if (serverChildId == null) {
+      if (!practice && serverChildId == null) {
         try {
           const stored = localStorage.getItem(PASS_KEY);
           if (stored) {
@@ -2844,7 +3644,7 @@ export function PillarPlaza3D({ onExit }: { onExit: () => void }) {
       try {
         const THREE = await loadThree();
         if (cancelled || !rootRef.current) return;
-        cleanup = startPlaza(rootRef.current, THREE, api, { queueCloudSave, serverEvent, ...crewHooks });
+        cleanup = startPlaza(rootRef.current, THREE, api, { queueCloudSave, serverEvent, ...crewHooks }, SAVE_KEY);
         setStatus("ready");
       } catch (e) {
         if (!cancelled) {
@@ -2857,7 +3657,7 @@ export function PillarPlaza3D({ onExit }: { onExit: () => void }) {
       cancelled = true;
       if (cleanup) cleanup();
     };
-  }, [passTick]);
+  }, [passTick, practice]);
 
   /** Validate + store a kid-device pass, then reconnect the plaza with it. */
   const connectPass = async () => {
@@ -2914,7 +3714,7 @@ export function PillarPlaza3D({ onExit }: { onExit: () => void }) {
           ‹ Home
         </button>
       )}
-      {status === "ready" && mode === "local" && (
+      {status === "ready" && !practice && mode === "local" && (
         <button
           onClick={() => setShowPassForm((v) => !v)}
           className="absolute right-3 z-20 rounded-full border border-cyan-400/40 bg-[#0f0a28]/80 px-4 py-2 text-sm font-extrabold text-cyan-100 shadow-lg backdrop-blur-sm"
@@ -2923,7 +3723,7 @@ export function PillarPlaza3D({ onExit }: { onExit: () => void }) {
           🔑 Kid pass
         </button>
       )}
-      {status === "ready" && mode === "local" && showPassForm && (
+      {status === "ready" && !practice && mode === "local" && showPassForm && (
         <div className="absolute inset-x-3 bottom-24 z-30 mx-auto max-w-sm rounded-3xl border border-cyan-400/30 bg-[#0f0a28]/95 p-4 shadow-2xl backdrop-blur">
           <p className="text-sm font-extrabold text-white">🔑 Connect with your Kid Pass</p>
           <p className="mt-1 text-xs leading-snug text-white/60">

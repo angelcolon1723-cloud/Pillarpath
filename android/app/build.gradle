@@ -1,14 +1,27 @@
 apply plugin: 'com.android.application'
 
+// Standalone v1 TEST identity by default: installs BESIDE King's working
+// shell beta (com.pillarpath.app) instead of replacing it. The shell road
+// stays one env pair away (see capacitor.config.ts):
+//   PILLARPATH_APP_ID=com.pillarpath.app PILLARPATH_APP_NAME=Pillarpath \
+//   PILLARPATH_VERSION_NAME=1.0 gradle assembleDebug
+// namespace stays com.pillarpath.app (the Java package / MainActivity);
+// only the install identity (applicationId) changes.
+def ppAppId = System.getenv("PILLARPATH_APP_ID") ?: "com.pillarpath.app.test"
+def ppAppName = System.getenv("PILLARPATH_APP_NAME") ?: "PillarPath Test"
+def ppVersionCode = (System.getenv("PILLARPATH_VERSION_CODE") ?: "1").toInteger()
+def ppVersionName = System.getenv("PILLARPATH_VERSION_NAME") ?: "1.0.0-standalone"
+
 android {
     namespace = "com.pillarpath.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.pillarpath.app"
+        applicationId ppAppId
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode ppVersionCode
+        versionName ppVersionName
+        manifestPlaceholders = [appLabel: ppAppName, authScheme: ppAppId.endsWith(".practice") ? "pillarpath-practice" : "pillarpath"]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

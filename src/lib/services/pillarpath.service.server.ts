@@ -1,0 +1,1121 @@
+/**
+ * PillarPath domain services (server-only) — the shared implementation
+ * behind both the web server functions (`@/lib/pillarpath-server`, which
+ * adds authMiddleware + isolation) and the native API
+ * (`@/lib/native/native-api.server`, which adds bearer auth + CORS).
+ * Bodies were extracted verbatim from the server-fn handlers; the
+ * `context` shim in each function preserves the original handler body.
+ * Callers MUST pass a server-verified userId — never client input.
+ */
+import { getSql } from "@/lib/db";
+import type {
+  CartItem,
+  FuturePlanCode,
+  FamilyInvite,
+  GiftContribution,
+  GiftWish,
+  MarketplaceProduct,
+  MoneyMoment,
+  SavingsGoal,
+  SpendingInsights,
+  UnitsTxKind,
+} from "@/lib/pillarpath-server";
+
+const DEFAULT_CAMPAIGNS = [
+  { name: "Welcome sequence", channel: "Email", budget: 0 },
+  { name: "Back-to-school social", channel: "Social", budget: 50000 },
+];
+
+async function ensureUserSeed(userId: string) {
+  const sql = await getSql();
+  await sql`
+    insert into profiles (user_id, display_name)
+    values (${userId}, 'Pillarpath Parent')
+    on conflict (user_id) do nothing
+  `;
+  const childCount = await sql<{
+    count: number;
+  }>`select count(*)::int as count from children where user_id = ${userId}`;
+  if ((childCount[0]?.count ?? 0) === 0) {
+    await sql`
+      insert into children (user_id, name, age, avatar, units, vault_units)
+      values (${userId}, 'Alex', 10, 'star', 42, 25)
+    `;
+  }
+  const campaignCount = await sql<{
+    count: number;
+  }>`select count(*)::int as count from marketing_campaigns where user_id = ${userId}`;
+  if ((campaignCount[0]?.count ?? 0) === 0) {
+    for (const campaign of DEFAULT_CAMPAIGNS) {
+      await sql`
+        insert into marketing_campaigns (user_id, name, channel, status, budget_cents)
+        values (${userId}, ${campaign.name}, ${campaign.channel}, 'draft', ${campaign.budget})
+      `;
+    }
+  }
+  await sql`
+    insert into referrals (user_id, code)
+    values (${userId}, ${"PILLAR-" + userId.slice(0, 6).toUpperCase()})
+    on conflict (code) do nothing
+  `;
+}
+
+export async function getPillarpathDataForUser(userId: string) {
+  const context = { userId };
+  const sql = await getSql();
+  await ensureUserSeed(context.userId);
+  const [
+    profiles,
+    children,
+    products,
+    cartItems,
+    orders,
+    campaigns,
+    referral,
+    fulfillments,
+    futurePlans,
+  ] = await Promise.all([
+    sql<{
+      display_name: string;
+      phone: string | null;
+      marketing_opt_in: boolean;
+      currency: string;
+      studio_plus: boolean;
+    }>`select display_name, phone, marketing_opt_in, currency, coalesce(studio_plus, false) as studio_plus from profiles where user_id = ${context.userId}`,
+    sql<{
+      id: number;
+      name: string;
+      age: number | null;
+      avatar: string;
+      units: number;
+      vault_units: number;
+      frozen: boolean;
+    }>`select id, name, age, avatar, units, vault_units, frozen from children where user_id = ${context.userId} order by id`,
+    sql<{
+      id: string;
+      name: string;
+      description: string;
+      category: string;
+      image_url: string | null;
+      unit_price: number;
+      retail_price_cents: number;
+      supplier_name: string;
+      supplier_sku: string;
+      inventory: number;
+    }>`select id, name, description, category, image_url, unit_price, retail_price_cents, supplier_name, supplier_sku, inventory from store_products where active = true order by category, name`,
+    sql<{
+      product_id: string;
+      quantity: number;
+    }>`select ci.product_id, ci.quantity from cart_items ci join carts c on c.id = ci.cart_id where c.user_id = ${context.userId} and c.status = 'open'`,
+    sql<{
+      id: number;
+      status: string;
+      total_cents: number;
+      created_at: string;
+      payment_provider: string;
+      payment_reference: string | null;
+    }>`select id, status, total_cents, created_at, payment_provider, payment_reference from orders where user_id = ${context.userId} order by id desc limit 20`,
+    sql<{
+      id: number;
+      name: string;
+      channel: string;
+      status: string;
+      budget_cents: number;
+      clicks: number;
+      conversions: number;
+    }>`select id, name, channel, status, budget_cents, clicks, conversions from marketing_campaigns where user_id = ${context.userId} order by id desc`,
+    sql<{
+      code: string;
+      reward_cents: number;
+      referrals: number;
+    }>`select code, reward_cents, referrals from referrals where user_id = ${context.userId} limit 1`,
+    sql<{
+      id: number;
+      order_id: number;
+      supplier_name: string;
+      status: string;
+      tracking_number: string | null;
+    }>`select id, order_id, supplier_name, status, tracking_number from fulfillments where order_id in (select id from orders where user_id = ${context.userId}) order by id desc limit 30`,
+    sql<{
+      id: string;
+      plan_code: FuturePlanCode;
+      committed_units: number;
+      bonus_units: number;
+      maturity_at: string;
+      status: string;
+      funding_mode: string;
+      created_at: string;
+    }>`select id, plan_code, committed_units, bonus_units, maturity_at, status, funding_mode, created_at from future_unit_plans where user_id = ${context.userId} order by created_at desc limit 20`,
+  ]);
+  return {
+    profile: profiles[0] ?? {
+      display_name: "Pillarpath Parent",
+      phone: null,
+      marketing_opt_in: false,
+      currency: "USD",
+      studio_plus: false,
+    },
+    children,
+    products,
+    cart: cartItems.map((item) => ({ productId: item.product_id, quantity: item.quantity })),
+    orders,
+    campaigns,
+    referral: referral[0] ?? null,
+    fulfillments,
+    futurePlans,
+  };
+}
+
+export async function saveProfileForUser(
+  userId: string,
+  data: { displayName: string; phone: string; marketingOptIn: boolean },
+) {
+  const context = { userId };
+  const sql = await getSql();
+  await sql`
+    insert into profiles (user_id, display_name, phone, marketing_opt_in, updated_at)
+    values (${context.userId}, ${data.displayName.trim() || "Pillarpath Parent"}, ${data.phone.trim() || null}, ${data.marketingOptIn}, now())
+    on conflict (user_id) do update set display_name = excluded.display_name, phone = excluded.phone, marketing_opt_in = excluded.marketing_opt_in, updated_at = now()
+  `;
+  return { ok: true };
+}
+
+export async function createChildForUser(
+  userId: string,
+  data: { name: string; age: number; avatar: string },
+) {
+  const context = { userId };
+  const sql = await getSql();
+  const rows = await sql<{
+    id: number;
+  }>`insert into children (user_id, name, age, avatar) values (${context.userId}, ${data.name.trim()}, ${data.age}, ${data.avatar}) returning id`;
+  return { id: rows[0]?.id };
+}
+
+export async function loadUnitsForChildForUser(
+  userId: string,
+  data: { childId: number; amount: number },
+): Promise<{ ok: boolean; newBalance: number }> {
+  const context = { userId };
+  const sql = await getSql();
+  const amount = Math.floor(Number(data.amount));
+  if (!Number.isFinite(amount) || amount < 1) throw new Error("Amount must be at least 1 Unit.");
+  const rows = await sql<{ units: number }>`
+    with credited as (
+      update children set units = units + ${amount}
+      where id = ${data.childId} and user_id = ${context.userId}
+      returning units
+    ),
+    logged as (
+      insert into units_transactions (user_id, child_id, kind, amount, note)
+      select ${context.userId}, ${data.childId}, 'load', ${amount}, 'Units loaded by parent'
+      where exists (select 1 from credited)
+      returning 1
+    )
+    select units from credited`;
+  if (!rows.length) throw new Error("Child not found.");
+  return { ok: true, newBalance: rows[0].units };
+}
+
+/** Shared with plaza friend invites in pillarpath-server. */
+export function generatePairingCode(): string {
+  // 6 digits, no ambiguous characters issues since digits only.
+  const n = Math.floor(100000 + Math.random() * 900000);
+  return String(n);
+}
+
+export async function createFamilyInviteForUser(
+  userId: string,
+  data: { name: string; age: number },
+): Promise<{ invite: FamilyInvite }> {
+  const context = { userId };
+  const sql = await getSql();
+  const name = data.name.trim();
+  if (!name) throw new Error("Child name is required.");
+  const age = Math.max(3, Math.min(18, Math.floor(data.age) || 10));
+
+  // Expire any stale pending invites for this parent first.
+  await sql`update family_invites set status = 'expired' where user_id = ${context.userId} and status = 'pending' and expires_at < now()`;
+
+  const childRows = await sql<{ id: number }>`
+    insert into children (user_id, name, age, avatar) values (${context.userId}, ${name}, ${age}, 'star') returning id
+  `;
+  const childId = childRows[0].id;
+
+  // Retry on the astronomically unlikely code collision.
+  let code = generatePairingCode();
+  for (let i = 0; i < 3; i++) {
+    try {
+      const rows = await sql<{ id: number; expires_at: string }>`
+        insert into family_invites (user_id, child_id, code, expires_at)
+        values (${context.userId}, ${childId}, ${code}, now() + interval '30 minutes')
+        returning id, expires_at
+      `;
+      return {
+        invite: {
+          id: rows[0].id,
+          code,
+          childId,
+          childName: name,
+          childAge: age,
+          status: "pending",
+          expiresAt: rows[0].expires_at,
+          deviceInfo: null,
+          ipAddress: null,
+        },
+      };
+    } catch {
+      code = generatePairingCode();
+    }
+  }
+  // Clean up the orphaned child row if we couldn't mint a code.
+  await sql`delete from children where id = ${childId}`;
+  throw new Error("Couldn't generate a pairing code — try again.");
+}
+
+export async function listFamilyInvitesForUser(
+  userId: string,
+): Promise<{ invites: FamilyInvite[] }> {
+  const context = { userId };
+  const sql = await getSql();
+  await sql`update family_invites set status = 'expired' where user_id = ${context.userId} and status = 'pending' and expires_at < now()`;
+  const rows = await sql<{
+    id: number;
+    code: string;
+    child_id: number;
+    status: string;
+    expires_at: string;
+    child_name: string;
+    child_age: number | null;
+    device_info: string | null;
+    ip_address: string | null;
+  }>`
+    select fi.id, fi.code, fi.child_id, fi.status, fi.expires_at, c.name as child_name, c.age as child_age,
+           fi.device_info, fi.ip_address
+    from family_invites fi join children c on c.id = fi.child_id
+    where fi.user_id = ${context.userId} and fi.status in ('pending', 'awaiting_approval')
+    order by fi.created_at desc
+  `;
+  return {
+    invites: rows.map((r) => ({
+      id: r.id,
+      code: r.code,
+      childId: r.child_id,
+      childName: r.child_name,
+      childAge: r.child_age,
+      status: r.status,
+      expiresAt: r.expires_at,
+      deviceInfo: r.device_info,
+      ipAddress: r.ip_address,
+    })),
+  };
+}
+
+export async function cancelFamilyInviteForUser(userId: string, data: { inviteId: number }) {
+  const context = { userId };
+  const sql = await getSql();
+  const rows = await sql<{ id: number; child_id: number }>`
+    update family_invites set status = 'cancelled'
+    where id = ${data.inviteId} and user_id = ${context.userId} and status = 'pending'
+    returning id, child_id
+  `;
+  if (rows[0]) {
+    // Remove the unlinked child row — it was never a real connection.
+    await sql`delete from children where id = ${rows[0].child_id}`;
+  }
+  return { ok: true };
+}
+
+export async function approveDeviceLinkForUser(userId: string, data: { inviteId: number }) {
+  const context = { userId };
+  const sql = await getSql();
+  const rows = await sql<{ id: number; child_id: number }>`
+    update family_invites set status = 'linked'
+    where id = ${data.inviteId} and user_id = ${context.userId} and status = 'awaiting_approval'
+    returning id, child_id
+  `;
+  if (!rows[0]) throw new Error("No device waiting for approval.");
+  await sql`update children set linked_at = now() where id = ${rows[0].child_id}`;
+  return { ok: true };
+}
+
+export async function denyDeviceLinkForUser(userId: string, data: { inviteId: number }) {
+  const context = { userId };
+  const sql = await getSql();
+  const rows = await sql<{ id: number; child_id: number }>`
+    update family_invites set status = 'denied'
+    where id = ${data.inviteId} and user_id = ${context.userId} and status = 'awaiting_approval'
+    returning id, child_id
+  `;
+  if (rows[0]) {
+    await sql`delete from children where id = ${rows[0].child_id}`;
+  }
+  return { ok: true };
+}
+
+export async function redeemFamilyInviteForUser(
+  userId: string,
+  data: { code: string; deviceLabel?: string },
+  requestHeaders?: Headers,
+) {
+  const context = { userId };
+  const sql = await getSql();
+  const code = data.code.trim();
+
+  // Capture what we can about the requesting device.
+  let ip: string | null = null;
+  let userAgent: string | null = null;
+  try {
+    // Native API passes its Request headers explicitly; web falls back
+    // to the ALS request context.
+    const h = requestHeaders ?? (await import("@tanstack/react-start/server")).getRequest().headers;
+    const fwd = h.get("x-forwarded-for");
+    ip = (fwd ? fwd.split(",")[0].trim() : h.get("x-real-ip")) || null;
+    userAgent = h.get("user-agent");
+  } catch {
+    /* headers unavailable — device info stays null */
+  }
+  const deviceInfo = data.deviceLabel?.trim() || (userAgent ? parseDeviceLabel(userAgent) : null);
+
+  const rows = await sql<{ id: number; child_id: number }>`
+    update family_invites
+    set status = 'awaiting_approval', device_info = ${deviceInfo}, ip_address = ${ip}
+    where code = ${code} and status = 'pending' and expires_at > now()
+    returning id, child_id
+  `;
+  if (!rows[0]) throw new Error("That code isn't valid or has expired.");
+  return { ok: true, inviteId: rows[0].id };
+}
+
+/** Turn a raw user-agent into a human-readable device label. */
+function parseDeviceLabel(ua: string): string {
+  const android = ua.match(/Android [\d.]+; ([^;)]+)/);
+  if (android) return `${android[1].trim()} · Android`;
+  const iphone = /iPhone/.test(ua);
+  if (iphone) return "iPhone · iOS";
+  const ipad = /iPad/.test(ua);
+  if (ipad) return "iPad · iOS";
+  const windows = /Windows NT/.test(ua);
+  if (windows) return "Windows PC · Browser";
+  const mac = /Macintosh/.test(ua);
+  if (mac) return "Mac · Browser";
+  return "Unknown device · Browser";
+}
+
+async function getOrCreateCart(userId: string) {
+  const sql = await getSql();
+  const existing = await sql<{
+    id: number;
+  }>`select id from carts where user_id = ${userId} and status = 'open' limit 1`;
+  if (existing[0]) return existing[0].id;
+  const created = await sql<{
+    id: number;
+  }>`insert into carts (user_id) values (${userId}) returning id`;
+  return created[0].id;
+}
+
+export async function getMarketplaceProductsForUser(): Promise<{ products: MarketplaceProduct[] }> {
+  const sql = await getSql();
+  const rows = await sql<{
+    id: string;
+    name: string;
+    description: string | null;
+    image_url: string | null;
+    unit_price: number;
+    retail_price_cents: number;
+    category: string | null;
+    stock_quantity: number | null;
+  }>`select id, name, description, image_url, unit_price, retail_price_cents, category, stock_quantity from store_products where active = true order by name`;
+  return {
+    products: rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      description: r.description,
+      imageUrl: r.image_url,
+      unitPrice: r.unit_price,
+      retailPriceCents: r.retail_price_cents ?? 0,
+      category: r.category,
+      stockQuantity: r.stock_quantity ?? 50,
+    })),
+  };
+}
+
+export async function addToCartForUser(
+  userId: string,
+  data: { productId: string; quantity: number },
+) {
+  const context = { userId };
+  const sql = await getSql();
+  const cartId = await getOrCreateCart(context.userId);
+  await sql`
+    insert into cart_items (cart_id, product_id, quantity)
+    values (${cartId}, ${data.productId}, ${Math.max(1, Math.floor(data.quantity))})
+    on conflict (cart_id, product_id) do update set quantity = cart_items.quantity + excluded.quantity
+  `;
+  await sql`update carts set updated_at = now() where id = ${cartId}`;
+  return { ok: true };
+}
+
+export async function setCartQuantityForUser(
+  userId: string,
+  data: { productId: string; quantity: number },
+) {
+  const context = { userId };
+  const sql = await getSql();
+  if (data.quantity <= 0) {
+    await sql`delete from cart_items ci using carts c where ci.cart_id = c.id and c.user_id = ${context.userId} and c.status = 'open' and ci.product_id = ${data.productId}`;
+  } else {
+    await sql`update cart_items ci set quantity = ${Math.floor(data.quantity)} from carts c where ci.cart_id = c.id and c.user_id = ${context.userId} and c.status = 'open' and ci.product_id = ${data.productId}`;
+  }
+  return { ok: true };
+}
+
+export async function getCartForUser(userId: string): Promise<{ items: CartItem[] }> {
+  const context = { userId };
+  const sql = await getSql();
+  const rows = await sql<{
+    product_id: string;
+    name: string;
+    image_url: string | null;
+    retail_price_cents: number;
+    quantity: number;
+    stock_quantity: number | null;
+  }>`
+    select ci.product_id, p.name, p.image_url, p.retail_price_cents, ci.quantity, p.stock_quantity
+    from cart_items ci
+    join carts c on c.id = ci.cart_id
+    join store_products p on p.id = ci.product_id
+    where c.user_id = ${context.userId} and c.status = 'open' and p.active = true
+    order by ci.id
+  `;
+  return {
+    items: rows.map((r) => ({
+      productId: r.product_id,
+      name: r.name,
+      imageUrl: r.image_url,
+      retailPriceCents: r.retail_price_cents,
+      quantity: r.quantity,
+      stockQuantity: r.stock_quantity,
+    })),
+  };
+}
+
+export async function createCheckoutForUser(
+  userId: string,
+  data: {
+    email: string;
+    shippingName: string;
+    shippingAddress: { line1: string; city: string; state: string; postalCode: string };
+  },
+) {
+  const context = { userId };
+  const sql = await getSql();
+  const items = await sql<{
+    product_id: string;
+    quantity: number;
+    name: string;
+    retail_price_cents: number;
+    supplier_name: string;
+    supplier_sku: string;
+  }>`
+    select ci.product_id, ci.quantity, p.name, p.retail_price_cents, p.supplier_name, p.supplier_sku
+    from cart_items ci join carts c on c.id = ci.cart_id join store_products p on p.id = ci.product_id
+    where c.user_id = ${context.userId} and c.status = 'open' and p.active = true
+  `;
+  if (!items.length) throw new Error("Your basket is empty.");
+  const subtotal = items.reduce((sum, item) => sum + item.retail_price_cents * item.quantity, 0);
+  const shipping = subtotal >= 7500 ? 0 : 799;
+  const total = subtotal + shipping;
+  const addressJson = JSON.stringify(data.shippingAddress);
+  const order = await sql<{ id: number }>`
+    insert into orders (user_id, status, payment_provider, subtotal_cents, shipping_cents, total_cents, shipping_name, shipping_email, shipping_address)
+    values (${context.userId}, 'pending_payment', 'stripe', ${subtotal}, ${shipping}, ${total}, ${data.shippingName}, ${data.email}, ${addressJson}::jsonb)
+    returning id
+  `;
+  const orderId = order[0].id;
+  for (const item of items) {
+    await sql`
+      insert into order_items (order_id, product_id, product_name, supplier_name, supplier_sku, quantity, unit_price_cents)
+      values (${orderId}, ${item.product_id}, ${item.name}, ${item.supplier_name}, ${item.supplier_sku}, ${item.quantity}, ${item.retail_price_cents})
+    `;
+    await sql`insert into fulfillments (order_id, supplier_name) values (${orderId}, ${item.supplier_name})`;
+  }
+
+  const stripeKey = process.env.STRIPE_SECRET_KEY?.trim();
+  if (!stripeKey) {
+    await sql`update orders set status = 'preview_payment' where id = ${orderId}`;
+    await sql`update carts set status = 'checked_out', updated_at = now() where user_id = ${context.userId} and status = 'open'`;
+    return { mode: "preview" as const, orderId, checkoutUrl: null };
+  }
+
+  const baseUrl = process.env.BETTER_AUTH_URL?.trim() || "http://localhost:8080";
+  const form = new URLSearchParams();
+  form.set("mode", "payment");
+  form.set("success_url", `${baseUrl}/checkout/success?order=${orderId}`);
+  form.set("cancel_url", `${baseUrl}/?checkout=cancelled`);
+  form.set("customer_email", data.email);
+  form.set("shipping_address_collection[allowed_countries][0]", "US");
+  if (shipping > 0)
+    form.set("shipping_options[0][shipping_rate_data][display_name]", "Standard shipping");
+  if (shipping > 0) form.set("shipping_options[0][shipping_rate_data][type]", "fixed_amount");
+  if (shipping > 0)
+    form.set("shipping_options[0][shipping_rate_data][fixed_amount][amount]", String(shipping));
+  if (shipping > 0)
+    form.set("shipping_options[0][shipping_rate_data][fixed_amount][currency]", "usd");
+  items.forEach((item, index) => {
+    form.set(`line_items[${index}][quantity]`, String(item.quantity));
+    form.set(`line_items[${index}][price_data][currency]`, "usd");
+    form.set(`line_items[${index}][price_data][unit_amount]`, String(item.retail_price_cents));
+    form.set(`line_items[${index}][price_data][product_data][name]`, item.name);
+  });
+  form.set("metadata[order_id]", String(orderId));
+  const response = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${stripeKey}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: form,
+  });
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(`Payment setup failed: ${message.slice(0, 220)}`);
+  }
+  const session = (await response.json()) as { id: string; url: string };
+  await sql`update orders set payment_reference = ${session.id} where id = ${orderId}`;
+  return { mode: "stripe" as const, orderId, checkoutUrl: session.url };
+}
+
+function toSavingsGoal(r: {
+  id: string;
+  child_id: number;
+  child_name: string;
+  title: string;
+  emoji: string;
+  target_units: number;
+  saved_units: number;
+  status: string;
+  created_at: string;
+}): SavingsGoal {
+  const pct =
+    r.target_units > 0 ? Math.min(100, Math.round((r.saved_units / r.target_units) * 100)) : 0;
+  return {
+    id: r.id,
+    childId: r.child_id,
+    childName: r.child_name,
+    title: r.title,
+    emoji: r.emoji,
+    targetUnits: r.target_units,
+    savedUnits: r.saved_units,
+    status: r.status as SavingsGoal["status"],
+    createdAt: r.created_at,
+    progressPct: pct,
+  };
+}
+
+export async function createSavingsGoalForUser(
+  userId: string,
+  data: { childId: number; title: string; emoji?: string; targetUnits: number },
+): Promise<{ goal: SavingsGoal }> {
+  const context = { userId };
+  const sql = await getSql();
+  const title = data.title.trim().slice(0, 60);
+  const target = Math.floor(Number(data.targetUnits));
+  if (!title) throw new Error("Give the goal a name.");
+  if (!Number.isFinite(target) || target < 10) throw new Error("Target must be at least 10 Units.");
+  const kids = await sql<{ id: number; name: string }>`
+    select id, name from children where id = ${data.childId} and user_id = ${context.userId}`;
+  if (!kids.length) throw new Error("Child not found.");
+  const rows = await sql<{
+    id: string;
+    child_id: number;
+    child_name: string;
+    title: string;
+    emoji: string;
+    target_units: number;
+    saved_units: number;
+    status: string;
+    created_at: string;
+  }>`
+    insert into savings_goals (user_id, child_id, title, emoji, target_units)
+    values (${context.userId}, ${data.childId}, ${title}, ${data.emoji ?? "🎯"}, ${target})
+    returning id, child_id,
+      (select name from children where id = ${data.childId}) as child_name,
+      title, emoji, target_units, saved_units, status, created_at::text as created_at`;
+  return { goal: toSavingsGoal(rows[0]) };
+}
+
+export async function listSavingsGoalsForUser(
+  userId: string,
+  data: { childId?: number } = {},
+): Promise<{ goals: SavingsGoal[] }> {
+  const context = { userId };
+  const sql = await getSql();
+  const rows = await sql<{
+    id: string;
+    child_id: number;
+    child_name: string;
+    title: string;
+    emoji: string;
+    target_units: number;
+    saved_units: number;
+    status: string;
+    created_at: string;
+  }>`
+    select g.id, g.child_id, c.name as child_name, g.title, g.emoji,
+           g.target_units, g.saved_units, g.status, g.created_at::text as created_at
+    from savings_goals g
+    join children c on c.id = g.child_id
+    where g.user_id = ${context.userId}
+      ${data.childId ? sql`and g.child_id = ${data.childId}` : sql``}
+    order by g.status asc, g.created_at desc`;
+  return { goals: rows.map(toSavingsGoal) };
+}
+
+export async function contributeToGoalForUser(
+  userId: string,
+  data: { goalId: string; amount: number },
+): Promise<{ goal: SavingsGoal }> {
+  const context = { userId };
+  const sql = await getSql();
+  const amount = Math.floor(Number(data.amount));
+  if (!Number.isFinite(amount) || amount < 1) throw new Error("Amount must be at least 1 Unit.");
+  // Single atomic statement: debit child + credit goal escrow + log tx.
+  // If any part fails, nothing is written — Units can never be debited
+  // without landing in escrow.
+  const rows = await sql<{
+    id: string;
+    child_id: number;
+    child_name: string;
+    title: string;
+    emoji: string;
+    target_units: number;
+    saved_units: number;
+    status: string;
+    created_at: string;
+  }>`
+    with goal as (
+      select id, child_id, title, target_units, saved_units
+      from savings_goals
+      where id = ${data.goalId} and user_id = ${context.userId} and status = 'active'
+    ),
+    debited as (
+      update children set units = units - ${amount}
+      where id = (select child_id from goal)
+        and user_id = ${context.userId}
+        and units >= ${amount}
+        and exists (select 1 from goal)
+      returning id
+    ),
+    updated as (
+      update savings_goals
+      set saved_units = saved_units + ${amount},
+          status = case when saved_units + ${amount} >= target_units then 'completed' else 'active' end,
+          completed_at = case when saved_units + ${amount} >= target_units then now() else completed_at end
+      where id = (select id from goal)
+        and exists (select 1 from debited)
+      returning id, child_id, title, emoji, target_units, saved_units, status, created_at::text as created_at
+    ),
+    logged as (
+      insert into units_transactions (user_id, child_id, kind, amount, note)
+      select ${context.userId}, (select child_id from goal), 'goal', ${-amount},
+             'Saved toward "' || (select title from goal) || '"'
+      where exists (select 1 from updated)
+      returning 1
+    )
+    select u.id, u.child_id,
+      (select name from children where id = u.child_id) as child_name,
+      u.title, u.emoji, u.target_units, u.saved_units, u.status, u.created_at
+    from updated u`;
+  if (!rows.length) {
+    // Distinguish "goal missing" from "insufficient funds" for a useful error.
+    const g = await sql<{
+      id: string;
+    }>`select id from savings_goals where id = ${data.goalId} and user_id = ${context.userId} and status = 'active'`;
+    if (!g.length) throw new Error("Goal not found or no longer active.");
+    throw new Error("Not enough Units in the child's balance.");
+  }
+  return { goal: toSavingsGoal(rows[0]) };
+}
+
+export async function releaseSavingsGoalForUser(
+  userId: string,
+  data: { goalId: string },
+): Promise<{ ok: boolean; releasedUnits: number }> {
+  const context = { userId };
+  const sql = await getSql();
+  // Single atomic statement: credit child + zero escrow + mark released + log.
+  // Units can never be credited without the goal being marked released
+  // (which would allow a double-release).
+  const rows = await sql<{ saved_units: number }>`
+    with goal as (
+      select id, child_id, saved_units
+      from savings_goals
+      where id = ${data.goalId} and user_id = ${context.userId} and status != 'released'
+    ),
+    credited as (
+      update children set units = units + (select saved_units from goal)
+      where id = (select child_id from goal)
+        and user_id = ${context.userId}
+        and exists (select 1 from goal)
+      returning id
+    ),
+    released as (
+      update savings_goals set saved_units = 0, status = 'released'
+      where id = (select id from goal)
+        and exists (select 1 from credited)
+      returning saved_units
+    ),
+    logged as (
+      insert into units_transactions (user_id, child_id, kind, amount, note)
+      select ${context.userId}, (select child_id from goal), 'release',
+             (select saved_units from goal), 'Savings goal released'
+      where exists (select 1 from released)
+        and (select saved_units from goal) > 0
+      returning 1
+    )
+    select (select saved_units from goal) as saved_units
+    where exists (select 1 from released)`;
+  if (!rows.length) throw new Error("Goal not found or already released.");
+  return { ok: true, releasedUnits: rows[0].saved_units };
+}
+
+async function recordTx(
+  sql: any,
+  userId: string,
+  childId: number | null,
+  kind: UnitsTxKind,
+  amount: number,
+  note?: string,
+) {
+  await sql`
+    insert into units_transactions (user_id, child_id, kind, amount, note)
+    values (${userId}, ${childId}, ${kind}, ${amount}, ${note ?? null})`;
+}
+
+export async function logUnitsTransactionForUser(
+  userId: string,
+  data: { childId?: number; kind: UnitsTxKind; amount: number; note?: string },
+): Promise<{ ok: boolean }> {
+  const context = { userId };
+  const sql = await getSql();
+  const amount = Math.floor(Number(data.amount));
+  if (!Number.isFinite(amount) || amount === 0) throw new Error("Invalid amount.");
+  let childId: number | null = null;
+  if (data.childId) {
+    const kids = await sql<{ id: number }>`
+      select id from children where id = ${data.childId} and user_id = ${context.userId}`;
+    if (!kids.length) throw new Error("Child not found.");
+    childId = kids[0].id;
+  } else {
+    // Legacy callers (e.g. chore approvals from the single-child ledger
+    // store) don't send a childId. If the parent has exactly one child,
+    // attribute it there so per-child insights stay accurate.
+    const kids = await sql<{ id: number }>`
+      select id from children where user_id = ${context.userId} limit 2`;
+    if (kids.length === 1) childId = kids[0].id;
+  }
+  await recordTx(sql, context.userId, childId, data.kind, amount, data.note?.slice(0, 120));
+  return { ok: true };
+}
+
+export async function getSpendingInsightsForUser(
+  userId: string,
+): Promise<{ insights: SpendingInsights[] }> {
+  const context = { userId };
+  const sql = await getSql();
+  const kids = await sql<{ id: number; name: string }>`
+    select id, name from children where user_id = ${context.userId} order by id`;
+  const txs = await sql<{
+    child_id: number | null;
+    kind: string;
+    amount: number;
+    note: string | null;
+    created_at: string;
+  }>`
+    select child_id, kind, amount, note, created_at::text as created_at
+    from units_transactions
+    where user_id = ${context.userId}
+      and created_at > now() - interval '30 days'
+    order by created_at desc
+    limit 500`;
+
+  const EARN = new Set(["earn", "load", "award", "release"]);
+  const SPEND = new Set(["spend"]);
+  const SAVE = new Set(["save", "vault", "goal"]);
+  const GIVE = new Set(["give"]);
+
+  const build = (childId: number | null, childName: string): SpendingInsights => {
+    const rows = txs.filter((t) => (childId === null ? true : t.child_id === childId));
+    let earned = 0,
+      spent = 0,
+      saved = 0,
+      given = 0;
+    for (const t of rows) {
+      const a = Math.abs(t.amount);
+      if (EARN.has(t.kind)) earned += a;
+      else if (SPEND.has(t.kind)) spent += a;
+      else if (SAVE.has(t.kind)) saved += a;
+      else if (GIVE.has(t.kind)) given += a;
+    }
+    return {
+      childId,
+      childName,
+      earned,
+      spent,
+      saved,
+      given,
+      txCount: rows.length,
+      recent: rows.slice(0, 8).map((t) => ({
+        kind: t.kind as UnitsTxKind,
+        amount: t.amount,
+        note: t.note,
+        at: t.created_at,
+      })),
+    };
+  };
+
+  const insights = kids.map((k) => build(k.id, k.name));
+  if (kids.length > 1) insights.unshift(build(null, "Whole family"));
+  return { insights };
+}
+
+export async function getMoneyMomentsForUser(userId: string): Promise<{ moments: MoneyMoment[] }> {
+  const context = { userId };
+  const sql = await getSql();
+  const txs = await sql<{
+    id: string;
+    child_id: number | null;
+    kind: string;
+    amount: number;
+    note: string | null;
+    created_at: string;
+    child_name: string | null;
+  }>`
+    select t.id, t.child_id, t.kind, t.amount, t.note,
+           t.created_at::text as created_at, c.name as child_name
+    from units_transactions t
+    left join children c on c.id = t.child_id
+    where t.user_id = ${context.userId}
+      and t.created_at > now() - interval '7 days'
+    order by t.created_at desc
+    limit 50`;
+
+  const moments: MoneyMoment[] = [];
+  const seen = new Set<string>();
+  const name = (t: { child_name: string | null }) => t.child_name ?? "Your kid";
+
+  for (const t of txs) {
+    const n = name(t);
+    if (t.kind === "give" && !seen.has(`give-${t.child_id}`)) {
+      seen.add(`give-${t.child_id}`);
+      moments.push({
+        id: `m-${t.id}`,
+        icon: "❤️",
+        headline: `${n} gave ${Math.abs(t.amount).toLocaleString()} Units`,
+        prompt: `Ask ${n}: "What made you want to give? How did it feel after?" Generosity noticed is generosity repeated.`,
+        at: t.created_at,
+      });
+    }
+    if (t.kind === "goal" && !seen.has(`goal-${t.child_id}`)) {
+      seen.add(`goal-${t.child_id}`);
+      moments.push({
+        id: `m-${t.id}`,
+        icon: "🎯",
+        headline: `${n} saved toward a goal`,
+        prompt: `Ask ${n}: "What's the thing you're saving for — and what will it feel like when you get there?"`,
+        at: t.created_at,
+      });
+    }
+    if (t.kind === "earn" && t.amount >= 50 && !seen.has(`earn-${t.child_id}`)) {
+      seen.add(`earn-${t.child_id}`);
+      moments.push({
+        id: `m-${t.id}`,
+        icon: "💪",
+        headline: `${n} earned ${t.amount.toLocaleString()} Units${t.note ? ` (${t.note})` : ""}`,
+        prompt: `Celebrate the work first — then ask: "What's your plan for these Units: save, spend, or share?"`,
+        at: t.created_at,
+      });
+    }
+    if (t.kind === "spend" && Math.abs(t.amount) >= 100 && !seen.has(`spend-${t.child_id}`)) {
+      seen.add(`spend-${t.child_id}`);
+      moments.push({
+        id: `m-${t.id}`,
+        icon: "🛒",
+        headline: `${n} spent ${Math.abs(t.amount).toLocaleString()} Units`,
+        prompt: `No judgment — ask: "Was it worth it? What would you do differently?" Reflection beats lectures.`,
+        at: t.created_at,
+      });
+    }
+    if (t.kind === "vault" && !seen.has(`vault-${t.child_id}`)) {
+      seen.add(`vault-${t.child_id}`);
+      moments.push({
+        id: `m-${t.id}`,
+        icon: "🏦",
+        headline: `${n} put Units in the vault`,
+        prompt: `Ask ${n}: "Do you know what those Units will be worth later? Let's look at the Vault together."`,
+        at: t.created_at,
+      });
+    }
+    if (moments.length >= 5) break;
+  }
+
+  return { moments };
+}
+
+function toGiftWish(
+  r: {
+    id: string;
+    child_id: number;
+    child_name: string;
+    title: string;
+    emoji: string;
+    cost_units: number;
+    funded_units: number;
+    occasion: string | null;
+    status: string;
+    created_at: string;
+  },
+  contributions: GiftContribution[],
+): GiftWish {
+  return {
+    id: r.id,
+    childId: r.child_id,
+    childName: r.child_name,
+    title: r.title,
+    emoji: r.emoji,
+    costUnits: r.cost_units,
+    fundedUnits: r.funded_units,
+    occasion: r.occasion,
+    status: r.status as GiftWish["status"],
+    createdAt: r.created_at,
+    progressPct:
+      r.cost_units > 0 ? Math.min(100, Math.round((r.funded_units / r.cost_units) * 100)) : 0,
+    contributions,
+  };
+}
+
+export async function createGiftWishForUser(
+  userId: string,
+  data: { childId: number; title: string; emoji?: string; costUnits: number; occasion?: string },
+): Promise<{ id: string }> {
+  const context = { userId };
+  const sql = await getSql();
+  const title = data.title.trim().slice(0, 60);
+  const cost = Math.floor(Number(data.costUnits));
+  if (!title) throw new Error("Name the wish.");
+  if (!Number.isFinite(cost) || cost < 1) throw new Error("Cost must be at least 1 Unit.");
+  const kids = await sql<{ id: number }>`
+    select id from children where id = ${data.childId} and user_id = ${context.userId}`;
+  if (!kids.length) throw new Error("Child not found.");
+  const rows = await sql<{ id: string }>`
+    insert into gift_wishes (user_id, child_id, title, emoji, cost_units, occasion)
+    values (${context.userId}, ${data.childId}, ${title}, ${data.emoji ?? "🎁"}, ${cost},
+            ${data.occasion?.trim().slice(0, 40) || null})
+    returning id`;
+  return { id: rows[0].id };
+}
+
+export async function listGiftWishesForUser(userId: string): Promise<{ wishes: GiftWish[] }> {
+  const context = { userId };
+  const sql = await getSql();
+  const wishes = await sql<{
+    id: string;
+    child_id: number;
+    child_name: string;
+    title: string;
+    emoji: string;
+    cost_units: number;
+    funded_units: number;
+    occasion: string | null;
+    status: string;
+    created_at: string;
+  }>`
+    select w.id, w.child_id, c.name as child_name, w.title, w.emoji,
+           w.cost_units, w.funded_units, w.occasion, w.status,
+           w.created_at::text as created_at
+    from gift_wishes w
+    join children c on c.id = w.child_id
+    where w.user_id = ${context.userId}
+    order by w.status asc, w.created_at desc`;
+  const contribs = await sql<{
+    id: string;
+    wish_id: string;
+    contributor_name: string;
+    amount_units: number;
+    message: string | null;
+    created_at: string;
+  }>`
+    select gc.id, gc.wish_id, gc.contributor_name, gc.amount_units, gc.message,
+           gc.created_at::text as created_at
+    from gift_contributions gc
+    join gift_wishes w on w.id = gc.wish_id
+    where w.user_id = ${context.userId}
+    order by gc.created_at`;
+  return {
+    wishes: wishes.map((w) =>
+      toGiftWish(
+        w,
+        contribs
+          .filter((c) => c.wish_id === w.id)
+          .map((c) => ({
+            id: c.id,
+            contributorName: c.contributor_name,
+            amountUnits: c.amount_units,
+            message: c.message,
+            createdAt: c.created_at,
+          })),
+      ),
+    ),
+  };
+}
+
+export async function contributeToWishForUser(
+  userId: string,
+  data: { wishId: string; contributorName: string; amountUnits: number; message?: string },
+): Promise<{ ok: boolean }> {
+  const context = { userId };
+  const sql = await getSql();
+  const amount = Math.floor(Number(data.amountUnits));
+  const name = data.contributorName.trim().slice(0, 40);
+  if (!name) throw new Error("Who's contributing?");
+  if (!Number.isFinite(amount) || amount < 1) throw new Error("Amount must be at least 1.");
+  const wishes = await sql<{ id: string; funded_units: number; cost_units: number }>`
+    select id, funded_units, cost_units from gift_wishes
+    where id = ${data.wishId} and user_id = ${context.userId} and status = 'open'`;
+  if (!wishes.length) throw new Error("Wish not found or already gifted.");
+  await sql`
+    insert into gift_contributions (user_id, wish_id, contributor_name, amount_units, message)
+    values (${context.userId}, ${data.wishId}, ${name}, ${amount},
+            ${data.message?.trim().slice(0, 120) || null})`;
+  await sql`
+    update gift_wishes
+    set funded_units = funded_units + ${amount},
+        status = case when funded_units + ${amount} >= cost_units then 'funded' else 'open' end
+    where id = ${data.wishId}`;
+  return { ok: true };
+}
+
+export async function markWishGiftedForUser(
+  userId: string,
+  data: { wishId: string },
+): Promise<{ ok: boolean }> {
+  const context = { userId };
+  const sql = await getSql();
+  const rows = await sql<{ id: string }>`
+    update gift_wishes set status = 'gifted'
+    where id = ${data.wishId} and user_id = ${context.userId} and status = 'funded'
+    returning id`;
+  if (!rows.length) throw new Error("Wish not found or not ready to mark gifted.");
+  return { ok: true };
+}
+
+export async function deleteGiftWishForUser(
+  userId: string,
+  data: { wishId: string },
+): Promise<{ ok: boolean }> {
+  const context = { userId };
+  const sql = await getSql();
+  await sql`delete from gift_wishes where id = ${data.wishId} and user_id = ${context.userId}`;
+  return { ok: true };
+}

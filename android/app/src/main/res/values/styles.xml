@@ -12,7 +12,17 @@
     <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
-        <item name="android:background">@null</item>
+        <!-- Full-screen brand frame: window + system bars in deep-space
+             #060614 with light bar icons, so the edge-to-edge WebView
+             (safe-area insets in CSS, Capacitor SystemBars DARK) reads
+             as one native surface. Bars stay visible on purpose: the
+             10s skippable intro gives native no clean end signal, and
+             hiding/restoring would shift the layout mid-intro. -->
+        <item name="android:windowBackground">#060614</item>
+        <item name="android:statusBarColor">#060614</item>
+        <item name="android:navigationBarColor">#060614</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 
 
