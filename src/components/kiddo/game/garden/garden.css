@@ -160,16 +160,70 @@
 }
 
 /* Compact viewport safeguards. */
-#garden section { box-sizing: border-box; overscroll-behavior: contain; max-height: min(82%, calc(100% - 76px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }
-#garden .palette { flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
-#garden .palette button { flex: 0 0 46px; padding: 0; }
+#garden section {
+  box-sizing: border-box;
+  overscroll-behavior: contain;
+  max-height: min(82%, calc(100% - 76px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+}
+#garden .palette {
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-start;
+}
+#garden .palette button {
+  flex: 0 0 46px;
+  padding: 0;
+}
 @media (max-width: 360px) {
-  #garden header { left: 10px; right: 10px; }
-  #garden .pad { left: 12px; width: 92px; height: 92px; }
-  #garden .action { right: 12px; max-width: calc(100% - 124px); padding-inline: 12px; }
-  #garden aside { max-width: calc(100% - 24px); white-space: normal; text-align: center; }
-  #garden section { padding: 14px; }
+  #garden header {
+    left: 10px;
+    right: 10px;
+  }
+  #garden .pad {
+    left: 12px;
+    width: 92px;
+    height: 92px;
+  }
+  #garden .action {
+    right: 12px;
+    max-width: calc(100% - 124px);
+    padding-inline: 12px;
+  }
+  #garden aside {
+    max-width: calc(100% - 24px);
+    white-space: normal;
+    text-align: center;
+  }
+  #garden section {
+    padding: 14px;
+  }
 }
 @media (max-height: 550px) and (max-width: 480px) {
-  #garden section { left: 50%; right: auto; transform: translateX(-50%); width: 94%; }
+  #garden section {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: 94%;
+  }
+}
+#garden button:disabled {
+  opacity: 0.66;
+  cursor: default;
+}
+#garden section:not(.studio) {
+  max-height: 76dvh;
+}
+@media (max-width: 360px) {
+  #garden .studio button {
+    padding: 5px;
+    min-width: 37px;
+    font-size: 12px;
+  }
+  #garden .row {
+    font-size: 12px;
+  }
+  #garden header span {
+    padding-inline: 12px;
+    font-size: 16px;
+  }
 }

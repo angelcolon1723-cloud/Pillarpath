@@ -5,7 +5,9 @@ import { explorer } from "./explorer";
 import { arcade } from "./arcade";
 import { AmbientTransition } from "../ambientTransition";
 import { LivingEnvironment } from "../livingEnvironment";
-import { PracticeActivity } from "../practiceActivities";
+import { adventures } from "../adventures";
+import { themes, lands, gate } from "./fieldwork";
+import { type ActivityWorld, PracticeActivity } from "../practiceActivities";
 import "./garden.css";
 
 const options = [
@@ -26,14 +28,91 @@ const labels = [
   [],
   [],
 ];
-export function Garden({ exit }: { exit: () => void }) {
+export type Progress = { scope: string; saved: number; chores: number; goal: number; rank: string };
+export function Garden({ exit, progress }: { exit: () => void; progress?: Progress }) {
+  const scope = progress?.scope || "practice";
+  const key = progress ? "garden-stamps:" + scope : "garden-stamps";
+  const [world, travel] = useState<ActivityWorld>("Academy of Tomorrow");
+  const [stamps, stamp] = useState<ActivityWorld[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(key) || "[]");
+      return lands.filter((l) => Array.isArray(raw) && raw.includes(l));
+    } catch {
+      return [];
+    }
+  });
+  return (
+    <Visit
+      key={world}
+      world={world}
+      exit={exit}
+      progress={progress}
+      travel={travel}
+      stamps={stamps}
+      earnStamp={() => {
+        if (!stamps.includes(world)) {
+          const next = [...stamps, world];
+          stamp(next);
+          try {
+            localStorage.setItem(key, JSON.stringify(next));
+          } catch {}
+        }
+      }}
+    />
+  );
+}
+function Visit({
+  world,
+  exit,
+  travel,
+  stamps,
+  earnStamp,
+  progress,
+}: {
+  world: ActivityWorld;
+  exit: () => void;
+  travel: (w: ActivityWorld) => void;
+  stamps: ActivityWorld[];
+  earnStamp: () => void;
+  progress?: Progress;
+}) {
+  const academy = world === "Academy of Tomorrow";
+  const quiz = adventures.find((a) => a.world === world)!;
+  const [weatherMode, setWeather] = useState<"clear" | "rain" | "cloudy">("clear");
+  const [sound, toggleSound] = useState(false);
+  const music = useRef<AudioContext | null>(null);
+  const [buzz, setBuzz] = useState(false);
+  const [solved, solve] = useState(false);
+  const effects = useRef({ weatherMode, buzz, sound });
+  useEffect(() => {
+    effects.current = { weatherMode, buzz, sound };
+  }, [weatherMode, buzz, sound]);
+  const pan = useRef(0);
+  function chime() {
+    if (effects.current.buzz) navigator.vibrate?.(18);
+    const ac = music.current;
+    if (!ac || !effects.current.sound) return;
+    const o = ac.createOscillator(),
+      g = ac.createGain(),
+      lr = ac.createStereoPanner();
+    lr.pan.value = pan.current;
+    o.frequency.value = 523.25;
+    o.frequency.setValueAtTime(784, ac.currentTime + 0.105);
+    g.gain.setValueAtTime(0.05, ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.55);
+    o.connect(g).connect(lr).connect(ac.destination);
+    o.start();
+    o.stop(ac.currentTime + 0.56);
+  }
+
   const view = useRef<HTMLCanvasElement>(null),
     stick = useRef<HTMLDivElement>(null),
     controls = useRef({
       angle: 0,
       close: false,
       panel: "",
-      wave: false,shaded:false,
+      wave: false,
+      shaded: false,
       colors: options.map((o) => o[1]),
     });
   const [angle, turn] = useState(0),
@@ -44,11 +123,15 @@ export function Garden({ exit }: { exit: () => void }) {
     [inside, setInside] = useState(false),
     [answer, setAnswer] = useState(""),
     [hint, tell] = useState(true);
-  const practice = useRef(new PracticeActivity("Academy of Tomorrow"));
+  const practice = useRef(new PracticeActivity(world));
   const [activity, setActivity] = useState(() => practice.current.state());
   const [colors, change] = useState<string[]>(() => {
     try {
-      const data = JSON.parse(localStorage.getItem("garden-guides-v1") || "null");
+      const data = JSON.parse(
+        localStorage.getItem(
+          progress ? "garden-guides-v1:" + progress.scope : "garden-guides-v1",
+        ) || "null",
+      );
       if (
         Array.isArray(data) &&
         data.length === options.length &&
@@ -64,7 +147,10 @@ export function Garden({ exit }: { exit: () => void }) {
     controls.current.close = closeup;
     controls.current.colors = colors;
     try {
-      localStorage.setItem("garden-guides-v1", JSON.stringify(colors));
+      localStorage.setItem(
+        progress ? "garden-guides-v1:" + progress.scope : "garden-guides-v1",
+        JSON.stringify(colors),
+      );
     } catch {}
   }, [panel, colors, angle, closeup]);
   useEffect(() => {
@@ -83,7 +169,7 @@ export function Garden({ exit }: { exit: () => void }) {
     renderer.shadowMap.type = T.PCFShadowMap;
     const scene = new T.Scene(),
       cam = new T.PerspectiveCamera(52, 1, 0.045, 90),
-      garden = arcade(scene),
+      garden = arcade(scene, world),
       hero = explorer(status);
     scene.add(hero.root);
     const p = hero.root.position,
@@ -229,9 +315,12 @@ export function Garden({ exit }: { exit: () => void }) {
       );
       const x = p.x,
         z = p.z;
+      environment.setWeather(effects.current.weatherMode);
+      const weather = environment.step(dt, matchMedia("(prefers-reduced-motion: reduce)").matches);
+      const open = garden.doors.step(x, z, dt, t, weather.particleIntensity);
       motor.step(p, v.x, v.z, dt);
       if (blocked(p.x, z)) p.x = x;
-      if (blocked(p.x, p.z)) p.z = z;
+      if (blocked(p.x, p.z) || (!open && Math.abs(p.z) < 0.46 && Math.abs(p.x) < 2.1)) p.z = z;
       const walk = Math.hypot(p.x - x, p.z - z);
       const run = dt ? clamp((walk / dt - 1.75) / 1.3, 0, 1) : 0;
       phase += walk * (4.45 - run * 1.4);
@@ -247,7 +336,7 @@ export function Garden({ exit }: { exit: () => void }) {
         Math.atan2(Math.sin(diff), Math.cos(diff)) * (dt === 0 ? 1 : 1 - Math.exp(-15 * dt));
 
       hero.animate(t, phase, blend, Math.min(1, wave * 4, (2.15 - wave) * 4), run, c.colors);
-      garden.update(t,dt,c.shaded);
+      garden.update(t, dt, c.shaded);
       const eye = boom.follow(
         p,
         yaw,
@@ -263,13 +352,18 @@ export function Garden({ exit }: { exit: () => void }) {
       if (close !== Math.hypot(p.x, p.z + 6.3) < 2.98) {
         close = !close;
         setNear(close);
+        if (close) chime();
       }
       if (indoors !== p.z < 0) {
         indoors = !indoors;
         setInside(indoors);
       }
-      const sensory = ambient.step(indoors, dt, false);
-      const weather = environment.step(dt, true);
+      const sensory = ambient.step(indoors, dt, effects.current.sound);
+      pan.current = clamp(
+        (-p.x * Math.cos(boom.yaw) + (p.z + 6.3) * Math.sin(boom.yaw)) / 4,
+        -1,
+        1,
+      );
       renderer.toneMappingExposure = sensory.exposure * (0.85 + 0.15 * weather.ambientLight);
       renderer.render(scene, cam);
       frames++;
@@ -293,6 +387,8 @@ export function Garden({ exit }: { exit: () => void }) {
       abort.abort();
       renderer.setAnimationLoop(null);
       scene.environment?.dispose();
+      garden.doors.dispose();
+      music.current?.close();
       hero.dispose();
       scene.traverse((o) => {
         if (o instanceof T.Mesh) {
@@ -313,7 +409,7 @@ export function Garden({ exit }: { exit: () => void }) {
       <header>
         <span>
           <small>PILLAR PLAZA</small>
-          {inside ? "Reading Garden" : "Orchard Court"}
+          {academy ? (inside ? "Reading Garden" : "Orchard Court") : world}
         </span>
         <button onClick={() => show("menu")} aria-label="Menu">
           •••
@@ -329,13 +425,14 @@ export function Garden({ exit }: { exit: () => void }) {
         onClick={() => {
           if (near) {
             setAnswer("");
+            solve(false);
             controls.current.shaded = false;
             setActivity(practice.current.reset());
             show("learn");
           } else controls.current.wave = true;
         }}
       >
-        {near ? "Explore the Sun" : "Wave"}
+        {near ? (academy ? "Explore the Sun" : "Start mission") : "Wave"}
       </button>
       {panel && (
         <section className={panel === "style" ? "studio" : ""}>
@@ -344,12 +441,86 @@ export function Garden({ exit }: { exit: () => void }) {
               ? "Pillar Plaza"
               : panel === "style"
                 ? "Your explorer"
-                : "The solar garden"}
+                : panel === "lands"
+                  ? "Choose a workshop"
+                  : academy
+                    ? "The solar garden"
+                    : world}
           </h2>
           {panel === "menu" ? (
             <>
               <button onClick={() => show("style")}>Customize explorer</button>
-              <button onClick={exit}>Leave garden</button>
+              <button onClick={() => show("lands")}>Explore workshops · {stamps.length}/8</button>
+              <button
+                onClick={() =>
+                  setWeather(
+                    weatherMode === "clear"
+                      ? "cloudy"
+                      : weatherMode === "cloudy"
+                        ? "rain"
+                        : "clear",
+                  )
+                }
+              >
+                Weather · {weatherMode}
+              </button>
+              {typeof AudioContext !== "undefined" && (
+                <button
+                  onClick={() => {
+                    if (!music.current) music.current = new AudioContext();
+                    void music.current.resume();
+                    effects.current.sound = !sound;
+                    toggleSound(!sound);
+                    chime();
+                  }}
+                >
+                  Exhibit sound · {sound ? "On" : "Off"}
+                </button>
+              )}
+              {typeof navigator.vibrate === "function" && (
+                <button
+                  onClick={() => {
+                    setBuzz(!buzz);
+                    if (!buzz) navigator.vibrate(18);
+                  }}
+                >
+                  Haptics · {buzz ? "On" : "Off"}
+                </button>
+              )}
+              <button onClick={exit}>Go to Pillar Plaza</button>
+              <small>Better than yesterday. · The Society of Becoming.</small>
+            </>
+          ) : panel === "lands" ? (
+            <>
+              {progress && (
+                <p>
+                  {progress.rank} · {progress.chores} chores · Vault {progress.saved} /{" "}
+                  {progress.goal} Units
+                </p>
+              )}
+              <p>
+                Walk through the doors to the exhibit. Practice stamps never earn Units or unlock
+                lands.
+              </p>
+              {lands.map((w) => {
+                const lock = gate(w, progress?.saved ?? 0, progress?.chores ?? 0);
+                return (
+                  <button
+                    key={w}
+                    disabled={!!lock}
+                    onClick={() => {
+                      if (!lock) {
+                        show("");
+                        travel(w);
+                      }
+                    }}
+                  >
+                    {stamps.includes(w) ? "✓ " : ""}
+                    {w}
+                    {lock ? " · " + lock : ""}
+                  </button>
+                );
+              })}
             </>
           ) : panel === "style" ? (
             <>
@@ -390,41 +561,71 @@ export function Garden({ exit }: { exit: () => void }) {
           ) : (
             <>
               <p>
-                What do the leaves in this garden use to turn water and carbon dioxide into sugar?
+                {academy
+                  ? "What do the leaves in this garden use to turn water and carbon dioxide into sugar?"
+                  : quiz.question}
               </p>
-              {["Sunlight", "Soil"].map((a) => (
+              {(academy ? ["Sunlight", "Soil"] : quiz.choices).map((choice, i) => (
                 <button
-                  key={a}
-                  onClick={() =>
+                  key={choice}
+                  onClick={() => {
+                    const ok = i === (academy ? 0 : quiz.correct);
+                    solve(ok);
                     setAnswer(
-                      a === "Sunlight"
-                        ? "Yes! Leaves capture light energy through photosynthesis."
-                        : "Soil provides minerals. Look up through the glass for another clue.",
-                    )
-                  }
+                      academy
+                        ? ok
+                          ? "Yes! Leaves capture light energy through photosynthesis."
+                          : "Soil provides minerals. Look up through the glass for another clue."
+                        : ok
+                          ? quiz.explanation
+                          : "Try again. Think about the effect of that choice.",
+                    );
+                  }}
                 >
-                  {a}
+                  {choice}
                 </button>
               ))}
               <p role="status">{answer}</p>
-              <h3>Light and plant growth</h3>
-              <p>Practice only · No Units awarded · {activity.progress}/{activity.total}</p>
+              <h3>{academy ? "Light and plant growth" : "Try it in order"}</h3>
+              <p>
+                Practice only · No Units awarded · {activity.progress}/{activity.total}
+              </p>
               {activity.completed ? (
-                <p>Compare: with sufficient light, plants can make more sugar than in darkness, when other conditions are equal.</p>
+                <p>
+                  {academy
+                    ? "With sufficient light, plants can make more sugar than in darkness when other conditions are equal. "
+                    : ""}
+                  Practice stamp collected.
+                </p>
               ) : (
-                <button disabled={!near} onClick={() => {
-                  if (activity.next) {
-                    const result = practice.current.perform(activity.next, near);
-                    if (result.accepted) controls.current.shaded = activity.next === "change-light";
-                    setActivity(result);
-                  }
-                }}>
-                  {activity.next === "set-control" ? "Set equal water and soil" : activity.next === "change-light" ? "Compare light and shade" : "Review the predicted results"}
+                <button
+                  disabled={!near || !solved}
+                  onClick={() => {
+                    if (activity.next) {
+                      const result = practice.current.perform(activity.next, near);
+                      if (result.accepted)
+                        controls.current.shaded = activity.next === "change-light";
+                      if (result.accepted) {
+                        chime();
+                        if (result.completed) earnStamp();
+                      }
+                      setActivity(result);
+                    }
+                  }}
+                >
+                  {themes[world][activity.progress + 1]}
                 </button>
               )}
             </>
           )}
-          <button onClick={() => { controls.current.shaded = false; show(""); }}>Return to garden</button>
+          <button
+            onClick={() => {
+              controls.current.shaded = false;
+              show("");
+            }}
+          >
+            Return to garden
+          </button>
         </section>
       )}
     </div>

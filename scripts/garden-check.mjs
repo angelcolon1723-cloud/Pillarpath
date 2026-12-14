@@ -74,10 +74,10 @@ try {
   await step(3);
   assert.deepEqual(await selected(), choices);
   const c = await page.context().newCDPSession(page);
-  const touch = (type, y) =>
+  const touch = (type, y, x = 77) =>
     c.send("Input.dispatchTouchEvent", {
       type: "touch" + type,
-      touchPoints: y ? [{ x: 77, y }] : [],
+      touchPoints: y ? [{ x, y }] : [],
     });
   await touch("Start", 742);
   await step(8);
@@ -91,8 +91,48 @@ try {
   assert.match(await page.locator("body").innerText(), /minerals/);
   await click("Sunlight");
   assert.match(await page.locator("body").innerText(), /photosynthesis/);
+  for (const action of [
+    "Set equal water and soil",
+    "Compare light and shade",
+    "Review the predicted results",
+  ])
+    await click(action);
+  assert.match(await page.locator("body").innerText(), /stamp collected/);
   await click("Return to garden");
   await step(3);
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: 640 });
+    await click("Menu");
+    await click("Customize explorer");
+    assert.ok(
+      await page.locator("#garden section").evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+    );
+    await click("Return to garden");
+    await click("Menu");
+    await click("Explore workshops · 1/8");
+    assert.equal(await page.locator("button:disabled").count(), 2);
+    assert.ok(
+      await page.locator("#garden section").evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+    );
+    await click(width === 320 ? "Chore Village" : "Studio Island");
+    await step(3);
+    assert.match(
+      await page.locator("header").innerText(),
+      width === 320 ? /Chore Village/ : /Studio Island/,
+    );
+    const pad = await page.locator(".pad").boundingBox();
+    await touch("Start", pad.y + 8, pad.x + pad.width / 2);
+    await step(37);
+    await touch("End");
+    await step(5);
+    await click("Start mission");
+    assert.match(
+      await page.locator("#garden section").innerText(),
+      width === 320 ? /15 minutes/ : /paper bridge/,
+    );
+    await click("Return to garden");
+  }
+  assert.equal(await page.locator("a[href],input,iframe").count(), 0);
   assert.deepEqual(errors, []);
   console.log(
     "Guide selection, preferences, reload, walk, run, cancellation and both solar lesson branches passed.",

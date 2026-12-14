@@ -1,7 +1,10 @@
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Wall } from "../motion";
-export function arcade(scene: T.Scene) {
+import { threshold } from "./threshold";
+import { themes } from "./fieldwork";
+import type { ActivityWorld } from "../practiceActivities";
+export function arcade(scene: T.Scene, world: ActivityWorld) {
   const walls: Wall[] = [],
     pi = Math.PI,
     loader = new T.TextureLoader();
@@ -47,7 +50,7 @@ export function arcade(scene: T.Scene) {
     floor = material("#fff2df", 0, "cobblestone_floor_01", 7, 9),
     wood = material("#b07759", 0, "brown_planks_03", 4, 4),
     brass = material("#ffc46b", 0.72),
-    teal = material("#134449", 0.36),
+    teal = material(themes[world][0], 0.36),
     cream = material("#fff1cd"),
     glass = material("#95cddd", 0.28),
     light = material("#fff3bd");
@@ -259,7 +262,12 @@ export function arcade(scene: T.Scene) {
   ctx.strokeRect(9, 9, 1006, 138);
   ctx.font = "bold 76px Georgia";
   ctx.textAlign = "center";
-  ctx.fillText("READING GARDEN", 512, 104);
+  ctx.fillText(
+    world === "Academy of Tomorrow" ? "READING GARDEN" : world.toUpperCase(),
+    512,
+    104,
+    950,
+  );
   const sign = new T.CanvasTexture(canvas);
   sign.colorSpace = T.SRGBColorSpace;
   piece(new T.PlaneGeometry(5.2, 0.79), new T.MeshBasicMaterial({ map: sign }), 0, 5.68, 0.61);
@@ -382,11 +390,15 @@ export function arcade(scene: T.Scene) {
     mesh.receiveShadow = true;
     scene.add(mesh);
   }
+  globe.visible = world === "Academy of Tomorrow";
+  const doors = threshold(scene, teal, brass, glass, world);
   let exhibitLight = 1;
   return {
     walls,
+    doors,
     update(t: number, dt = 0, shaded = false) {
-      exhibitLight += ((shaded ? 0.2 : 1) - exhibitLight) * -Math.expm1(-4 * Math.max(0, Math.min(0.1, dt)));
+      exhibitLight +=
+        ((shaded ? 0.2 : 1) - exhibitLight) * -Math.expm1(-4 * Math.max(0, Math.min(0.1, dt)));
       globe.rotation.y = t * 0.48;
       glow.intensity = (9 + Math.sin(t * 2)) * exhibitLight;
       foliage.position.x = 0.027 * Math.sin(1.4 * t);

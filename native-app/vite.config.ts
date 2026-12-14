@@ -75,7 +75,7 @@ export default defineConfig({
     {
       name: "native-brand-assets",
       configResolved(config) {
-        if (config.mode !== "practice") return;
+        if (config.mode !== "practice" && config.env.VITE_GARDEN_APPROVAL !== "1") return;
         const expected = readFileSync(here("../scripts/garden-assets.txt"), "utf8")
           .trim()
           .split("\n");

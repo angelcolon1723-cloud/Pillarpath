@@ -1,7 +1,9 @@
 import { landscape, batchSolids } from "./environment";
 import { Motor, Boom, clamp, steering, ease, planRoute, type Point, type Wall } from "./motion";
 import { adventures } from "./adventures";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState,lazy,Suspense } from "react";
+import type {Progress} from "./garden/Garden";
+const Workshop=lazy(()=>import("./garden/Garden").then(m=>({default:m.Garden})));
 import { useLedger } from "@/store/ledger";
 import { rankForScore, societyScore } from "@/components/kiddo/world/WorldMap";
 import { EMOTIONS, type Emotion } from "./emotions";
@@ -74,6 +76,7 @@ function loadThree(): Promise<any> {
 
 /** Bridge between the 3D plaza and the real PillarPath app state. */
 interface PlazaApi {
+  visitWorkshops?:()=>void;
   getBalance: () => number;
   spend: (n: number, note: string) => boolean;
   earn: (n: number, note: string, cap?: { key: string; limit: number }) => Promise<boolean>;
@@ -2049,6 +2052,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     const title=document.createElement("h2");title.textContent="PillarPath · Explore worlds";title.style.cssText="font-size:20px;color:white";content.appendChild(title);
     const item=(name:string,action:()=>void)=>{const b=document.createElement("button");b.className="pp3d-btn alt";b.style.cssText="min-height:44px;text-align:left";b.textContent=name;content.appendChild(b);b.addEventListener("click",action);};
     item("Close directory",closeDirectory);
+    if(api.visitWorkshops)item("Reading Garden · Practice workshops",()=>{closeDirectory();api.visitWorkshops?.()});
     item("Educational adventures · Practice missions",()=>{
       content.replaceChildren();
       const heading=document.createElement("h2");heading.textContent="Adventure journal · Practice only";content.appendChild(heading);
@@ -3564,6 +3568,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
 
 /* ---------------- React wrapper ---------------- */
 export function PillarPlaza3D({ onExit, practice = false }: { onExit: () => void; practice?: boolean }) {
+  const [visit,setVisit]=useState<{progress?:Progress}|null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [errMsg, setErrMsg] = useState("");
@@ -3577,6 +3582,7 @@ export function PillarPlaza3D({ onExit, practice = false }: { onExit: () => void
   const [passBusy, setPassBusy] = useState(false);
 
   useEffect(() => {
+    if(visit)return;
     const SAVE_KEY = practice ? "plaza-preview-v1" : scopedStorageKey("pillar-plaza-3d");
     let cleanup: (() => void) | null = null;
     let cancelled = false;
@@ -3665,6 +3671,10 @@ export function PillarPlaza3D({ onExit, practice = false }: { onExit: () => void
       };
     })();
     const api: PlazaApi = {
+      visitWorkshops:import.meta.env.VITE_GARDEN_APPROVAL==="1"?()=>{
+        const family=serverChildId!=null&&!passToken&&!practice;
+        setVisit(family?{progress:{scope:SAVE_KEY+"-"+serverChildId,saved:api.getSaved(),chores:api.getChores(),goal:useLedger.getState().vaultTarget,rank:api.getRank()}}:{});
+      }:undefined,
       getBalance: () => practice ? 0 : useLedger.getState().balance,
       spend: (n, note) => {
         if (practice) return false;
@@ -3716,6 +3726,7 @@ export function PillarPlaza3D({ onExit, practice = false }: { onExit: () => void
         return rank.name;
       },
       go: (screen) => {
+        if(screen!=="chores"&&screen!=="vault")return;
         if (practice) return onExit();
         useLedger.getState().setScreen(screen as any);
       },
@@ -3830,8 +3841,9 @@ export function PillarPlaza3D({ onExit, practice = false }: { onExit: () => void
       cancelled = true;
       if (cleanup) cleanup();
     };
-  }, [passTick, practice]);
+  }, [passTick, practice,visit]);
 
+  if(visit)return <Suspense fallback={<p>Opening workshops…</p>}><Workshop progress={visit.progress} exit={()=>{setStatus("loading");setVisit(null)}}/></Suspense>;
   /** Validate + store a kid-device pass, then reconnect the plaza with it. */
   const connectPass = async () => {
     const token = passInput.toLowerCase().replace(/[^0-9a-f]/g, "");
