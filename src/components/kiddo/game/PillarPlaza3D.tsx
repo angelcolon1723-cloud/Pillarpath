@@ -1978,7 +1978,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   const sensory = document.createElement("button"); sensory.className="pp3d-btn alt"; sensory.textContent="Settings";
   sensory.style.cssText="position:absolute;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 214px);z-index:8;min-height:44px"; wrap.appendChild(sensory);
   const settings = document.createElement("dialog"); settings.style.cssText="background:#102535;color:white;border:1px solid #75a9a8;border-radius:16px;padding:20px;max-width:85vw";
-  settings.innerHTML='<h3>Immersion settings</h3><label>Weather <select name="weather" style="background:#102535;padding:8px"><option value="auto">Day cycle</option><option value="clear">Clear</option><option value="rain">Light rain</option></select></label><br><label>Sound volume <input type="range" min="0" max="100" value="65" aria-label="Sound volume"></label><p><label><input type="checkbox" name="vibration"> Enable vibration</label></p><p><label><input type="checkbox" name="motion"> Reduce motion (disable scenic rides)</label></p><button class="pp3d-btn">Done</button>';
+  settings.innerHTML='<h3>Immersion settings</h3><label>Weather <select name="weather" style="background:#102535;padding:8px"><option value="auto">Day cycle</option><option value="clear">Clear</option><option value="cloudy">Cloudy</option><option value="rain">Light rain</option></select></label><br><label>Sound volume <input type="range" min="0" max="100" value="65" aria-label="Sound volume"></label><p><label><input type="checkbox" name="vibration"> Enable vibration</label></p><p><label><input type="checkbox" name="motion"> Reduce motion (disable scenic rides)</label></p><button class="pp3d-btn">Done</button>';
   wrap.appendChild(settings);
   const weather = settings.querySelector<HTMLSelectElement>('[name=weather]')!;
   // A single line batch follows the active camera, including the train.
@@ -1993,12 +1993,18 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   rain.frustumCulled = false;
   scene.add(rain);
   const cloud = new THREE.Color(0x52697e);
+  let rainIntensity = 0, cloudIntensity = 0;
   function updateWeather(dt: number, day: number) {
-    const intensity = weather.value === "rain" ? 1 : weather.value === "clear" ? 0 :
+    const target = weather.value === "rain" ? 1 : weather.value === "clear" || weather.value === "cloudy" ? 0 :
       Math.max(0, 1 - Math.abs(day - 0.42) * 14);
-    rain.visible = intensity > 0 && !reducedMotion;
-    sun.intensity *= 1 - intensity * 0.62;
-    bgColor.lerp(cloud, intensity * 0.8);
+    const elapsed = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.1)) : 0;
+    const blend = -Math.expm1(-elapsed / 2);
+    rainIntensity += (target - rainIntensity) * blend;
+    const intensity = rainIntensity;
+    cloudIntensity += ((weather.value === "cloudy" ? 0.65 : target) - cloudIntensity) * blend;
+    rain.visible = intensity > 0.01 && !reducedMotion;
+    sun.intensity *= 1 - cloudIntensity * 0.62;
+    bgColor.lerp(cloud, cloudIntensity * 0.8);
     scene.fog.color.copy(bgColor);
     scene.fog.far = 200 - 110 * intensity;
     if (!rain.visible) return;
@@ -3237,7 +3243,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     tmpC.copy(h > 0 ? skyDay : skyNight).lerp(skyDusk, dusk * 0.8);
     bgColor.copy(tmpC);
     updateWeather(dt, T);
-    skyUniforms.daylight.value=(1-night)*(weather.value==="rain"?.32:.95);
+    skyUniforms.daylight.value=(1-night)*(.95-.63*cloudIntensity);
     skyUniforms.high.value.copy(bgColor);
     scene.fog.color.lerp(haze,0.58*(1-night));
     skyUniforms.horizon.value.copy(scene.fog.color);
