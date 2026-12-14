@@ -3,6 +3,8 @@ import * as T from "three";
 import { Boom, Motor, steering, clamp, ease } from "../motion";
 import { explorer } from "./explorer";
 import { arcade } from "./arcade";
+import { AmbientTransition } from "../ambientTransition";
+import { LivingEnvironment } from "../livingEnvironment";
 import "./garden.css";
 
 const options = [
@@ -42,6 +44,9 @@ export function Garden({ exit }: { exit: () => void }) {
       antialias: false,
       powerPreference: "high-performance",
     });
+    renderer.toneMapping = T.ACESFilmicToneMapping;
+    const ambient = new AmbientTransition();
+    const environment = new LivingEnvironment();
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = T.PCFShadowMap;
     const scene = new T.Scene(),
@@ -223,6 +228,9 @@ export function Garden({ exit }: { exit: () => void }) {
         indoors = !indoors;
         setInside(indoors);
       }
+      const sensory = ambient.step(indoors, dt, false);
+      const weather = environment.step(dt, true);
+      renderer.toneMappingExposure = sensory.exposure * (0.85 + 0.15 * weather.ambientLight);
       renderer.render(scene, cam);
       frames++;
       elapsed += dt;
