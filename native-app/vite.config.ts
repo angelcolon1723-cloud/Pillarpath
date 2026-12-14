@@ -1,4 +1,5 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
 import { defineConfig } from "vite";
@@ -73,6 +74,15 @@ export default defineConfig({
   plugins: [
     {
       name: "native-brand-assets",
+      configResolved(config) {
+        if (config.mode !== "practice") return;
+        const expected = readFileSync(here("../scripts/garden-assets.txt"), "utf8")
+          .trim()
+          .split("\n");
+        if (expected.some((name) => !existsSync(here("../public/plaza/" + name)))) {
+          execFileSync("python3", [here("../scripts/garden-guides.py")], { stdio: "inherit" });
+        }
+      },
       generateBundle() {
         for (const fileName of [
           ...readdirSync(here("../public/plaza")).map((name) => "plaza/" + name),

@@ -9,14 +9,36 @@ import { PracticeActivity } from "../practiceActivities";
 import "./garden.css";
 
 const options = [
-  ["Jacket", "#137a86", "#b33647", "#4759a8", "#8b4585", "#493632"],
-  ["Hair", "#271723", "#683620", "#ba783c", "#19181b", "#513849"],
-  ["Skin", "#ad6040", "#633825", "#874329", "#d19265", "#f2c29f"],
+  ["Guide", "0", "1", "2"],
+  ["Hair", "0", "1", "2"],
+  ["Outfit", "#ffffff", "#efb89a", "#9cdaca", "#ef94ba"],
+  ["Complexion", "#ffffff", "#e6b6a0", "#ba8468", "#986248"],
+  ["Nose", "0", "-0.5", "0.6"],
+  ["Shoes", "Original", "Ink", "Amber"],
+  ["Glasses", "None", "Gold", "Black"],
+];
+const labels = [
+  ["Amara", "Eli", "Mei"],
+  ["Ponytail", "Crop", "Bob"],
+  [],
+  [],
+  ["Natural", "Narrow", "Wide"],
+  [],
+  [],
 ];
 export function Garden({ exit }: { exit: () => void }) {
   const view = useRef<HTMLCanvasElement>(null),
     stick = useRef<HTMLDivElement>(null),
-    controls = useRef({ panel: "", wave: false, shaded: false, colors: options.map((o) => o[1]) });
+    controls = useRef({
+      angle: 0,
+      close: false,
+      panel: "",
+      wave: false,shaded:false,
+      colors: options.map((o) => o[1]),
+    });
+  const [angle, turn] = useState(0),
+    [closeup, zoom] = useState(false),
+    [message, status] = useState("Preparing explorer…");
   const [panel, show] = useState(""),
     [near, setNear] = useState(false),
     [inside, setInside] = useState(false),
@@ -26,18 +48,25 @@ export function Garden({ exit }: { exit: () => void }) {
   const [activity, setActivity] = useState(() => practice.current.state());
   const [colors, change] = useState<string[]>(() => {
     try {
-      const data = JSON.parse(localStorage.getItem("garden-colors") || "null");
-      if (options.every((o, i) => o.slice(1).includes(data?.[i]))) return data;
+      const data = JSON.parse(localStorage.getItem("garden-guides-v1") || "null");
+      if (
+        Array.isArray(data) &&
+        data.length === options.length &&
+        options.every((o, i) => o.slice(1).includes(data?.[i]))
+      )
+        return data;
     } catch {}
     return options.map((o) => o[1]);
   });
   useEffect(() => {
     controls.current.panel = panel;
+    controls.current.angle = angle;
+    controls.current.close = closeup;
     controls.current.colors = colors;
     try {
-      localStorage.setItem("garden-colors", JSON.stringify(colors));
+      localStorage.setItem("garden-guides-v1", JSON.stringify(colors));
     } catch {}
-  }, [panel, colors]);
+  }, [panel, colors, angle, closeup]);
   useEffect(() => {
     const canvas = view.current!,
       knob = stick.current!,
@@ -55,7 +84,7 @@ export function Garden({ exit }: { exit: () => void }) {
     const scene = new T.Scene(),
       cam = new T.PerspectiveCamera(52, 1, 0.045, 90),
       garden = arcade(scene),
-      hero = explorer();
+      hero = explorer(status);
     scene.add(hero.root);
     const p = hero.root.position,
       boom = new Boom(),
@@ -196,7 +225,7 @@ export function Garden({ exit }: { exit: () => void }) {
         mx + Number(keys.has("KeyD")) - Number(keys.has("KeyA")),
         my + Number(keys.has("KeyS")) - Number(keys.has("KeyW")),
         boom.yaw,
-        2.04,
+        keys.has("ShiftLeft") || Math.hypot(mx, my) > 0.96 ? 3.22 : 1.63,
       );
       const x = p.x,
         z = p.z;
@@ -204,7 +233,8 @@ export function Garden({ exit }: { exit: () => void }) {
       if (blocked(p.x, z)) p.x = x;
       if (blocked(p.x, p.z)) p.z = z;
       const walk = Math.hypot(p.x - x, p.z - z);
-      phase += walk * 4.13;
+      const run = dt ? clamp((walk / dt - 1.75) / 1.3, 0, 1) : 0;
+      phase += walk * (4.45 - run * 1.4);
       blend = ease(blend, dt ? Math.min(1, (walk / dt) * 1.22) : 0, 18, dt);
       if (c.wave) {
         wave = 2.15;
@@ -212,14 +242,21 @@ export function Garden({ exit }: { exit: () => void }) {
       }
       wave = Math.max(0, wave - dt);
       const face = style || wave > 0;
-      const diff = (face ? boom.yaw : motor.heading) - hero.root.rotation.y;
+      const diff = (face ? boom.yaw + (style ? c.angle : 0) : motor.heading) - hero.root.rotation.y;
       hero.root.rotation.y +=
         Math.atan2(Math.sin(diff), Math.cos(diff)) * (dt === 0 ? 1 : 1 - Math.exp(-15 * dt));
-      hero.style(c.colors[0], c.colors[1], c.colors[2]);
-      hero.animate(t, phase, blend, Math.min(1, wave * 4, (2.15 - wave) * 4));
-      garden.update(t, dt, c.shaded);
-      const eye = boom.follow(p, yaw, style ? 0 : pitch, style ? 1.56 : distance, dt, garden.walls);
-      const target = style ? 1.34 : 1.26;
+
+      hero.animate(t, phase, blend, Math.min(1, wave * 4, (2.15 - wave) * 4), run, c.colors);
+      garden.update(t,dt,c.shaded);
+      const eye = boom.follow(
+        p,
+        yaw,
+        style ? 0 : pitch,
+        style ? (c.close ? 0.74 : 3.95) : distance,
+        dt,
+        garden.walls,
+      );
+      const target = style ? (c.close ? [1.49, 1.6, 1.43][Number(c.colors[0])] : 0.105) : 1.26;
       cam.position.set(eye.x, eye.y + target - 1.7, eye.z);
       cam.lookAt(p.x, target, p.z);
       hero.root.visible = boom.radius > 0.66;
@@ -256,6 +293,7 @@ export function Garden({ exit }: { exit: () => void }) {
       abort.abort();
       renderer.setAnimationLoop(null);
       scene.environment?.dispose();
+      hero.dispose();
       scene.traverse((o) => {
         if (o instanceof T.Mesh) {
           o.geometry.dispose();
@@ -281,7 +319,8 @@ export function Garden({ exit }: { exit: () => void }) {
           •••
         </button>
       </header>
-      {hint && <aside>Walk with the circle · Drag to look</aside>}
+      {message && <aside>{message}</aside>}
+      {!panel && !message && hint && <aside>Push fully to run · Drag to look</aside>}
       <div className="pad">
         <div ref={stick} />
       </div>
@@ -299,7 +338,7 @@ export function Garden({ exit }: { exit: () => void }) {
         {near ? "Explore the Sun" : "Wave"}
       </button>
       {panel && (
-        <section>
+        <section className={panel === "style" ? "studio" : ""}>
           <h2>
             {panel === "menu"
               ? "Pillar Plaza"
@@ -313,22 +352,41 @@ export function Garden({ exit }: { exit: () => void }) {
               <button onClick={exit}>Leave garden</button>
             </>
           ) : panel === "style" ? (
-            options.map(([label, ...palette], i) => (
-              <div key={label}>
-                {label}
-                <div className="palette">
-                  {palette.map((color, j) => (
-                    <button
-                      key={color}
-                      aria-label={label + " " + (j + 1)}
-                      aria-pressed={colors[i] === color}
-                      style={{ background: color }}
-                      onClick={() => change(colors.map((v, k) => (i === k ? color : v)))}
-                    />
-                  ))}
-                </div>
+            <>
+              <div className="row">
+                {["Front", "Side", "Rear", "Face"].map((name, i) => (
+                  <button
+                    key={name}
+                    onClick={() => {
+                      turn([0, Math.PI / 2, Math.PI, 0][i]);
+                      zoom(i === 3);
+                    }}
+                  >
+                    {name}
+                  </button>
+                ))}
               </div>
-            ))
+              {options.map(([label, ...palette], i) => (
+                <div className="row" key={label}>
+                  {label}
+                  <div className="choices">
+                    {palette.map((color, j) => (
+                      <button
+                        key={color}
+                        aria-label={label + " " + (j + 1)}
+                        aria-pressed={colors[i] === color}
+                        style={{ background: color.startsWith("#") ? color : undefined }}
+                        onClick={() =>
+                          change(colors.map((v, k) => (i === k || (!i && k === 1) ? color : v)))
+                        }
+                      >
+                        {labels[i][j] || (!color.startsWith("#") ? color : "")}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </>
           ) : (
             <>
               <p>

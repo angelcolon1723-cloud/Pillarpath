@@ -122,6 +122,42 @@
     width: 44%;
   }
 }
+#garden section.studio {
+  gap: 5px;
+  padding: 10px;
+  max-height: 44dvh;
+  width: min(98%, 420px);
+}
+#garden .studio h2 {
+  display: none;
+}
+#garden .row,
+#garden .choices {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  font-size: 13px;
+}
+#garden .studio button {
+  padding: 6px 9px;
+  min-height: 36px;
+  min-width: 42px;
+}
+#garden .studio [aria-pressed="true"] {
+  outline: 2px solid #ffd48a;
+  background: #38625d;
+}
+#garden:has(.studio) .action,
+#garden:has(.studio) .pad {
+  display: none;
+}
+@media (max-height: 550px) {
+  #garden section.studio {
+    width: 49%;
+    max-height: 90dvh;
+  }
+}
 
 /* Compact viewport safeguards. */
 #garden section { box-sizing: border-box; overscroll-behavior: contain; max-height: min(82%, calc(100% - 76px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }

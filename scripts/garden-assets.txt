@@ -1,0 +1,17 @@
+guide-0.bin
+guide-1.bin
+guide-2.bin
+guide-HighPolyEyes.webp
+guide-african_female.webp
+guide-asian_female.webp
+guide-bob01.webp
+guide-caucasian_male.webp
+guide-eyebrow001.webp
+guide-female_casualsuit01-normal.webp
+guide-female_casualsuit01.webp
+guide-male_casualsuit01-normal.webp
+guide-male_casualsuit01.webp
+guide-ponytail01.webp
+guide-shoes05.webp
+guide-shoes06.webp
+guide-short02.webp
