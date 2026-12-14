@@ -1,3 +1,5 @@
+import { landscape, batchSolids } from "./environment";
+import { Motor, Boom, clamp, steering, ease, planRoute, type Point, type Wall } from "./motion";
 import { adventures } from "./adventures";
 import { useEffect, useRef, useState } from "react";
 import { useLedger } from "@/store/ledger";
@@ -499,7 +501,12 @@ const NPC_MEMORY: Record<string, { good: string; bad: string }> = {
 /* ---------------- Plaza CSS (cosmic PillarPath theme) ---------------- */
 const PLAZA_CSS = `
 .pp3d{position:absolute;inset:0;overflow:hidden;font-family:ui-rounded,system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
-.pp3d-stick{position:absolute;left:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 100px);width:96px;height:96px;border-radius:50%;border:1px solid #b7e9ef88;background:#102a3b88;z-index:7;touch-action:none;display:none;box-shadow:inset 0 0 20px #0005}.pp3d-stick i{position:absolute;left:29px;top:29px;width:36px;height:36px;border-radius:50%;background:linear-gradient(145deg,#e0f7fa,#438fa5);box-shadow:0 3px 12px #0008;pointer-events:none}@media(pointer:coarse){.pp3d-stick{display:block}.pp3d .pp3d-movehint{bottom:calc(env(safe-area-inset-bottom,0px) + 205px);max-width:85%;white-space:normal;text-align:center}}
+.pp3d-stick{position:absolute;left:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 100px);width:96px;height:96px;border-radius:50%;border:1px solid #b7e9ef88;background:#102a3b88;z-index:7;touch-action:none;display:none;box-shadow:inset 0 0 20px #0005}.pp3d-stick i{position:absolute;left:29px;top:29px;width:36px;height:36px;border-radius:50%;background:linear-gradient(145deg,#e0f7fa,#438fa5);box-shadow:0 3px 12px #0008;pointer-events:none}@media(pointer:coarse){.pp3d-stick{display:block}.pp3d .pp3d-movehint{bottom:calc(env(safe-area-inset-bottom,0px) + 65px);max-width:85%;white-space:normal;text-align:center}}
+.pp3d .pp3d-btn{background:#102e38ed;border:1px solid #bde2d86b;border-radius:13px;min-height:44px;box-shadow:0 3px 12px #07192736;font:600 14px Outfit,system-ui}
+.pp3d .pp3d-chip{background:#102531e8;border:1px solid #d3eee84f;box-shadow:none;font:600 11px Outfit,system-ui}
+.pp3d .pp3d-hud{gap:4px;padding-right:86px}
+.pp3d .pp3d-hud .pp3d-chip:nth-child(2){display:none}
+.pp3d.riding > :not(canvas):not(.ride){visibility:hidden}
 .pp3d canvas{display:block;width:100%;height:100%}
 .pp3d-hud{position:absolute;left:8px;right:8px;top:calc(env(safe-area-inset-top,0px) + 8px);display:flex;flex-wrap:wrap;gap:6px;pointer-events:none;z-index:5;padding-right:100px;box-sizing:border-box}
 .pp3d-menubtn{border:1px solid #67e8f9aa !important;box-shadow:0 4px 18px #06b6d488}
@@ -863,12 +870,12 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   const sun = new THREE.DirectionalLight(0xfff1d0, 1);
   sun.castShadow = true;
   sun.shadow.mapSize.set(compactGPU ? 1024 : 2048, compactGPU ? 1024 : 2048);
-  sun.shadow.normalBias = 0.035;
+  sun.shadow.normalBias = 0.015;
   sun.shadow.bias = -0.00015;
   const sc = sun.shadow.camera;
-  sc.left = sc.bottom = -80;
-  sc.right = sc.top = 80;
-  sc.far = 300;
+  sc.left = sc.bottom = -27;
+  sc.right = sc.top = 27;
+  sc.far = 300;sc.updateProjectionMatrix();
   scene.add(hemi, sun, sun.target);
   const neonViolet = new THREE.PointLight(0x7b2fff, 0.7, 48, 2);
   neonViolet.position.set(30, 9, -20);
@@ -883,6 +890,13 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   // Shared, deterministic procedural material maps; no network assets required.
   const materialMaps: any[] = [];
   function surfaceMap(kind: "stone" | "grass" | "water" | "paving", repeat: number) {
+    if(kind!=="water"){
+      const path={grass:"aerial_grass_rock",paving:"cobblestone_floor_01",stone:"sandstone_blocks_05"}[kind];
+      const tex=new THREE.TextureLoader().load("/plaza/"+path+".webp");
+      tex.wrapS=tex.wrapT=THREE.RepeatWrapping;tex.repeat.set(repeat,repeat);
+      tex.anisotropy=Math.min(4,rd.capabilities.getMaxAnisotropy());
+      materialMaps.push(tex);return tex;
+    }
     const canvas = document.createElement("canvas"); canvas.width = canvas.height = 256;
     const ctx = canvas.getContext("2d")!;
     const pixels = ctx.createImageData(256, 256);
@@ -891,8 +905,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       seed = (Math.imul(seed,1664525)+1013904223) >>> 0;
       const noise = (seed / 4294967296 - 0.5);
       const wave = Math.sin(x*Math.PI/32 + Math.sin(y*Math.PI/64)*2);
-      let v = kind === "water" ? 145+wave*24+noise*12 : kind === "grass" ? 180+noise*65+wave*12 : 211+noise*23+wave*9;
-      if(kind === "paving" && (x%64<2 || y%64<2)) v=115;
+      const v=145+wave*24+noise*12;
       const i=(y*256+x)*4; pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=v; pixels.data[i+3]=255;
     }
     ctx.putImageData(pixels,0,0);
@@ -901,7 +914,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     tex.anisotropy=Math.min(4,rd.capabilities.getMaxAnisotropy());
     materialMaps.push(tex); return tex;
   }
-  const stoneMap=surfaceMap("stone",2), grassMap=surfaceMap("grass",48), pavingMap=surfaceMap("paving",8), rippleMap=surfaceMap("water",3);
+  const stoneMap=surfaceMap("stone",2), grassMap=surfaceMap("grass",48), pavingMap=surfaceMap("paving",5), rippleMap=surfaceMap("water",3);
   // Baked studio-like sky reflection, not a live reflection of nearby geometry.
   const skyCanvas=document.createElement("canvas"); skyCanvas.width=256;skyCanvas.height=128;
   const skyCtx=skyCanvas.getContext("2d")!;
@@ -953,10 +966,17 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     cx.textAlign = "center";
     cx.textBaseline = "middle";
     cx.fillStyle = "#f3efff";
-    cx.fillText(text, 256, 66);
+    cx.fillText(text, 256, 66,458);
     const tex = new THREE.CanvasTexture(cv);
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
-    sp.scale.set(11, 2.75, 1);
+    sp.scale.set(8, 2, 1);
+    // Perspective labels fade before they can fill a phone viewport.
+    const labelPos=new THREE.Vector3();
+    sp.onBeforeRender=(_renderer:any,_scene:any,camera:any)=>{
+      labelPos.setFromMatrixPosition(sp.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+      const viewWidth=-2*labelPos.z*Math.tan(camera.fov*Math.PI/360)*camera.aspect;
+      sp.material.opacity=clamp((viewWidth/sp.scale.x-1.55)*2,0,1);
+    };
     return sp;
   }
 
@@ -1013,7 +1033,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       oval(knee,shoe,0,-0.36,0.065,0.14,0.09,0.23);
       oval(knee,white,0,-0.415,0.065,0.14,0.035,0.23);
     }
-    const blob = new THREE.Mesh(new THREE.CircleGeometry(0.75,16),new THREE.MeshBasicMaterial({color:0,transparent:true,opacity:0.25,depthWrite:false}));
+    const blob = new THREE.Mesh(new THREE.CircleGeometry(0.54,16),new THREE.MeshBasicMaterial({color:0,transparent:true,opacity:0.25,depthWrite:false}));
     blob.rotation.x=-Math.PI/2; blob.position.y=0.03; grp.add(blob);
     grp.userData.personRig={torso,h,arms,legs,knees,blend:0};
     grp.scale.setScalar(s); return grp;
@@ -1034,8 +1054,8 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   }
 
   // Ground + central plaza
-  add(new THREE.CircleGeometry(170, 48), std(0x526d50, { roughness: 0.94, metalness: 0.0, map: grassMap }), 0, 0, 0).rotation.x = -Math.PI / 2;
-  add(new THREE.CylinderGeometry(15, 15, 0.3, 40), std(0xb8b7a4, { roughness: 0.65, metalness: 0.08, map: pavingMap, bumpMap: pavingMap, bumpScale: 0.035 }), 0, 0.15, 0);
+  add(new THREE.CircleGeometry(170, 48), std(0xaacc88, { roughness: 0.94, metalness: 0.0, map: grassMap }), 0, 0, 0).rotation.x = -Math.PI / 2;
+  add(new THREE.CylinderGeometry(15, 15, 0.3, 40), std(0xe1ceb3, { roughness: 0.65, metalness: 0.08, map: pavingMap, bumpMap: pavingMap, bumpScale: 0.035 }), 0, 0.15, 0);
 
   // Next Generation: architectural plaza paving and landscaped water gardens.
   const stone = std(0xd9d4c4, { roughness: 0.72, map: stoneMap, bumpMap: stoneMap, bumpScale: 0.025 });
@@ -1118,7 +1138,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     rail.rotation.x=Math.PI/2;
   }
   for(let i=0;i<16;i++){
-    const a=i*Math.PI/8, x=Math.sin(a)*railRadius,z=Math.cos(a)*railRadius;
+    const a=(i+0.5)*Math.PI/8, x=Math.sin(a)*railRadius,z=Math.cos(a)*railRadius;
     transitBox(transit,x,railHeight/2,z,0.75,railHeight,0.75,facade);
     const cross=transitBox(transit,x,railHeight-0.35,z,2.4,0.4,0.65,railMat);cross.rotation.y=a-Math.PI/2;
   }
@@ -1152,16 +1172,19 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   const fountainPositions = new Float32Array(fountainCount * 3);
   const fountainGeo = new THREE.BufferGeometry();
   fountainGeo.setAttribute("position", new THREE.BufferAttribute(fountainPositions, 3));
-  const fountainMat = new THREE.PointsMaterial({ color: 0xbcefff, size: 0.13, transparent: true, opacity: 0.85, depthWrite: false });
+  const fountainMat = new THREE.PointsMaterial({ color: 0xbcefff, size: 0.046, transparent: true, opacity: 0.7, depthWrite: false });
   const fountainSpray = new THREE.Points(fountainGeo, fountainMat);
   fountainSpray.frustumCulled = false;
   scene.add(fountainSpray);
   const lanternMat = glow(0xffd9a0, 0.8);
+  const lamps:any[]=[];
   for (let i = 0; i < 12; i++) {
-    const a = (i + 0.25) * Math.PI / 6;
+    const a = (i + 0.5) * Math.PI / 6;
     const x = Math.sin(a) * 17, z = Math.cos(a) * 17;
-    add(new THREE.CylinderGeometry(0.09, 0.16, 3.2, 8), bronze, x, 1.6, z);
-    add(new THREE.SphereGeometry(0.24, 12, 8), lanternMat, x, 3.25, z);
+    const lamp=new THREE.Group();lamp.position.set(x,0,z);scene.add(lamp);lamps.push(lamp);
+    add(new THREE.CylinderGeometry(0.06,0.11,3.2,8),bronze,0,1.6,0,lamp);
+    add(new THREE.CylinderGeometry(0.14,0.19,0.48,8),bronze,0,.24,0,lamp);
+    add(new THREE.SphereGeometry(0.24, 12, 8), lanternMat,0,3.25,0,lamp);
   }
   // Central Pillar — a neon energy core that grows with the kid's real Society rank
   const mon = new THREE.Group();
@@ -1175,10 +1198,19 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   const orbLight = new THREE.PointLight(0x00e5ff, 1.4, 32, 2);
   orbLight.position.set(0, 8.5, 0);
   mon.add(orbLight);
+  const shaft=std(0xf3d7ab,{map:stoneMap,roughness:0.68});
+  const flutes=new THREE.InstancedMesh(new THREE.CylinderGeometry(.085,.145,6.9,8),shaft,16);
+  for(let k=0;k<16;k++){
+    const a=k*Math.PI/8;
+    flutes.setMatrixAt(k,new THREE.Matrix4().makeTranslation(.69*Math.cos(a),4.42,.69*Math.sin(a)));
+  }
+  flutes.castShadow=true;mon.add(flutes);
+  for(const y of [1.32,1.55,7.7,7.96])add(new THREE.CylinderGeometry(.99,1.07,.16,24),bronze,0,y,0,mon);
+  for(let k=0;k<3;k++)add(new THREE.CylinderGeometry(4.35-k*.36,4.45-k*.36,.19,48),shaft,0,.36+.19*k,0,mon);
   // rotating holographic rings around the core
   const holoRings: any[] = [];
   for (let r = 0; r < 3; r++) {
-    const hr = add(new THREE.TorusGeometry(2.2 + r * 0.9, 0.06, 8, 40), glow([0x00e5ff, 0x7b2fff, 0x00ff9d][r], 0.7), 0, 3 + r * 1.8, 0, mon);
+    const hr = add(new THREE.TorusGeometry(1.05 + r * 0.23, 0.025, 8, 40), glow([0x00e5ff, 0x7b2fff, 0x00ff9d][r], 0.7), 0, 3 + r * 1.8, 0, mon);
     hr.rotation.x = Math.PI / 2 + r * 0.15;
     holoRings.push(hr);
   }
@@ -1212,7 +1244,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     const g = new THREE.Group();
     g.position.set(cx, 0, cz);
     scene.add(g);
-    const gm = std(d.c, { roughness: 0.5, metalness: 0.4 });
+    const gm = std(d.c, { map:pavingMap, roughness: 0.83, metalness: 0.02 });
     gm.color.multiplyScalar(0.62);
     groundMats.push(gm);
     const dring = add(new THREE.TorusGeometry(14.5, 0.08, 6, 48), glow(0x00e5ff, 0.4), 0, 0.24, 0, g);
@@ -1257,7 +1289,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
         for(const dx of [-0.55,0.55]) box(x+dx,0.4,2,0.12,0.5,0.45,slate);
       }
       const gardenLabel=labelSprite("Community gardens");
-      gardenLabel.position.set(0,2.5,-0.7);g.add(gardenLabel);
+      gardenLabel.position.set(-3.2,2.1,-0.7);gardenLabel.scale.set(2.75,0.69,1);g.add(gardenLabel);
     }
     if (i === 1) {
       // Vault Mountain: layered alpine terrain and monumental savings academy.
@@ -1425,11 +1457,11 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       add(new THREE.ConeGeometry(8.5, 2.4, 4), M(0xe6c65a), 0, 8.8, 0, g).rotation.y = Math.PI / 4;
     }
     // district sign post
-    add(new THREE.CylinderGeometry(0.15, 0.15, 3, 6), M(0x8b5a2b), 0, 1.5, 11, g);
-    const sign = add(new THREE.BoxGeometry(4.6, 1.6, 0.2), M(0x2a1b4e), 0, 3.4, 11, g);
+    add(new THREE.CylinderGeometry(0.15, 0.15, 3, 6), M(0x8b5a2b), 3.8, 1.5, 11, g);
+    const sign = add(new THREE.BoxGeometry(4.6, 1.6, 0.2), M(0x2a1b4e), 3.8, 3.4, 11, g);
     sign.castShadow = false;
     const lab = labelSprite(`${d.e} ${d.n}`);
-    lab.position.set(0, 6.4, 11);
+    lab.scale.set(4.5,1.25,1);lab.position.set(3.8,3.4,11.16);
     g.add(lab);
     // building slots (ring around district)
     const sl: [number, number][] = [];
@@ -1512,6 +1544,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
         return;
       }
       if (d < 0.7) {
+        w.g.position.y=0;
         if (w.mode === "patrol" && w.wps.length) {
           w.wpI = (w.wpI + 1) % w.wps.length;
           w.tx = w.wps[w.wpI].x; w.tz = w.wps[w.wpI].z;
@@ -1539,12 +1572,10 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   const npcWalkers: Walker[] = [];
   NPCS.forEach((n, k) => {
     const grp = makePerson(n.color, 0xf2c9a0, 1.3);
-    const tag = textSprite(n.icon, 64, 2.3);
-    tag.position.set(0, 3.4, 0);
-    grp.add(tag);
+
     const label = labelSprite(`${n.icon} ${n.name}`);
-    label.scale.set(8.5, 2.1, 1);
-    label.position.set(0, 4.5, 0);
+    label.scale.set(4.5, 1.15, 1);
+    label.position.set(0, 2.95, 0);
     grp.add(label);
     const beam = new THREE.Mesh(
       new THREE.CylinderGeometry(0.55, 0.9, 9, 12, 1, true),
@@ -1594,7 +1625,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       tag.position.set(0, 3.2, 0);
       grp.add(tag);
       const label = labelSprite(`${m.name}`);
-      label.scale.set(8.5, 2.1, 1);
+      label.scale.set(4.5, 1.15, 1);
       label.position.set(0, 4.3, 0);
       grp.add(label);
       const a = ((ci + 1) / 6) * Math.PI * 2;
@@ -1726,9 +1757,12 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
 
   /* ----- player ----- */
   const P = makePerson(avatarOptions.jacket[look.jacket], avatarOptions.skin[look.skin], 1.1, look);
-  P.position.set(6, 0, 10);
+  P.position.set(2.1, 0.30, 13.2);
+  P.rotation.y = Math.PI;
   scene.add(P);
-  let yaw = 0, pitch = 0.45, dist = 13, face = 0, vel = 0, bob = 0;
+  let yaw = 0, pitch = 0.31, dist = 9, face = 0;
+  const motor=new Motor(), boom=new Boom(), roomBoom=new Boom();
+  motor.heading=Math.PI;
 
   /* ----- input: keys + tap-to-move + orbit/zoom ----- */
   const keys: Record<string, number> = {};
@@ -1762,7 +1796,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   pavilion.add(new THREE.HemisphereLight(0xe8faff, 0x6d6253, 1.15));
   const hallLight = new THREE.DirectionalLight(0xffeed0, 1.3);
   hallLight.position.set(4, 12, 7); pavilion.add(hallLight);
-  const hallStone = std(0xd8d2c4), hallBronze = std(0x94744a, {metalness:0.55}), glass = std(0x356b83), lightStrip = glow(0x8cecff, 0.8);
+  const hallStone = std(0xe5ddcd,{map:pavingMap}), hallBronze = std(0x94744a, {metalness:0.55}), glass = std(0x356b83), lightStrip = glow(0x8cecff, 0.8);
   const hallBox = (x:number,y:number,z:number,w:number,h:number,d:number,m:any) => add(new THREE.BoxGeometry(w,h,d),m,x,y,z,pavilion);
   hallBox(0,-0.18,0,22,0.36,30,hallStone);
   for(let z=-13;z<=13;z+=4) {
@@ -1777,8 +1811,27 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   }
   hallBox(0,3,-15,22,6,0.4,hallStone);
   hallBox(0,3,-14.7,8,3.4,0.2,glass);
-  const motto = labelSprite("Better than yesterday."); motto.position.set(0,4.6,-14.3); pavilion.add(motto);
-  const exhibit = labelSprite("The Society of Becoming"); exhibit.position.set(0,2.8,-14.2); pavilion.add(exhibit);
+  const artLoader=new THREE.TextureLoader();
+  function mural(name:string,x:number,y:number,z:number,w:number,h:number) {
+    const texture=artLoader.load('/plaza/'+name+'.webp');texture.encoding=THREE.sRGBEncoding;
+    hallBox(x,y,z,w+.24,h+.24,.16,hallBronze);
+    add(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:texture,toneMapped:false}),x,y,z+.1,pavilion);
+  }
+  mural('better-than-yesterday',0,3.05,-14.2,8,4);
+  for(const side of [-1,1]){
+    mural('cosmic-rocket',side*6.85,3,-14.25,4.4,3.2);
+    for(let z=-12;z<=12;z+=4){
+      hallBox(side*4.9,2.55,z,.24,5.1,.24,hallBronze);
+      hallBox(side*4.9,4.9,z,.78,.24,.78,hallStone);
+      hallBox(side*4.9,0.33,z,.88,.66,.88,hallStone);
+      hallBox(side*4.9,5.25,z,.54,.35,4.1,hallBronze);
+    }
+  }
+  for(let z=-12;z<=12;z+=4){
+    const vault=add(new THREE.TorusGeometry(4.9,.115,8,32,Math.PI),hallBronze,0,5.2,z,pavilion);
+    vault.scale.y=.47;
+    hallBox(0,7.45,z,0.12,0.14,4.05,lightStrip);
+  }
   for(const x of [-8,8]) for(const z of [-8,0,8]) {
     hallBox(x,0.55,z,2,1.1,2,hallBronze);
     hallBox(x,1.6,z,1.7,0.85,0.18,lightStrip);
@@ -1804,7 +1857,6 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     hallBox(x,1.28,z,1.55,0.06,1.55,galleryGlow);
     const caption=labelSprite(exhibitNames[j]);caption.position.set(x,3.1,z);pavilion.add(caption);
   }
-  const galleryTitle=labelSprite('Showcase Gallery · Inspiration');galleryTitle.position.set(0,5.6,-13.9);pavilion.add(galleryTitle);
   // Give Grove: independent local exploration scene, no ledger mutations.
   const grove = new THREE.Scene();
   grove.background = new THREE.Color(0xa9d8c7);
@@ -1812,7 +1864,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   grove.add(new THREE.HemisphereLight(0xe9fff1,0x435c39,1.5));
   const groveSun=new THREE.DirectionalLight(0xffe8b0,2); groveSun.position.set(8,14,5);grove.add(groveSun);
   const gb=(x:number,y:number,z:number,w:number,h:number,d:number,m:any)=>add(new THREE.BoxGeometry(w,h,d),m,x,y,z,grove);
-  const moss=std(0x507d43), wood=std(0x70513a), leaf=std(0x347d51), leafLight=std(0x78a94e), paving=std(0xc8bfa3), rail=std(0xb8a16b,{metalness:0.5}), pond=std(0x389e9b,{roughness:0.22});
+  const moss=std(0x86b770,{map:grassMap}), wood=std(0x70513a), leaf=std(0x347d51), leafLight=std(0x78a94e), paving=std(0xe7cca4,{map:pavingMap}), rail=std(0xb8a16b,{metalness:0.5}), pond=std(0x389e9b,{roughness:0.22});
   gb(0,-0.3,0,30,0.6,36,moss);gb(0,0.02,0,5,0.04,30,paving);
   for(const x of [-8,8]) for(let j=0;j<5;j++){
     const z=-13+j*6, h=6+(j%3);
@@ -1832,20 +1884,18 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     for(const z of [5.3,6.7]) gb(x,2.05,z,3.8,0.08,0.08,rail);
     for(const dx of [-1.7,1.7]) for(const z of [5.3,6.7]) gb(x+dx,1.0,z,0.13,2.1,0.13,rail);
   }
-  const groveTitle=labelSprite('Give Grove · Generosity grows here');groveTitle.position.set(0,4,-12);grove.add(groveTitle);
   for(const x of [-4,4]){
     for(const dx of [-1.5,1.5]) gb(x+dx,1.5,-11,0.18,3,0.18,wood);
     gb(x,3,-11,3.5,0.25,3,leaf);gb(x,0.5,-11,2.5,0.15,0.65,wood);
   }
-  const grovePrompt=labelSprite('How could you help someone today?');grovePrompt.position.set(0,2.4,-11);grove.add(grovePrompt);
   // Academy: local discovery campus, independent of classroom membership or rewards.
   const academy=new THREE.Scene();
   academy.background=new THREE.Color(0xb4d9ed); academy.fog=new THREE.Fog(0xb4d9ed,25,65);
   academy.add(new THREE.HemisphereLight(0xffffff,0x52657c,1.6));
   const academySun=new THREE.DirectionalLight(0xffe9c9,2.1); academySun.position.set(9,18,8); academy.add(academySun);
   const ab=(x:number,y:number,z:number,w:number,h:number,d:number,m:any)=>add(new THREE.BoxGeometry(w,h,d),m,x,y,z,academy);
-  const ivory=std(0xe5e6df), alloy=std(0x42566c,{metalness:0.65}), blueGlass=std(0x80c9e9,{transparent:true,opacity:0.35,depthWrite:false}), aqua=glow(0x46d7ff,0.8), lawn=std(0x537f63);
-  ab(0,-0.3,0,34,0.6,38,lawn); ab(0,0.02,0,13,0.04,30,ivory);
+  const ivory=std(0xe5e6df), alloy=std(0x42566c,{metalness:0.65}), blueGlass=std(0x80c9e9,{transparent:true,opacity:0.35,depthWrite:false}), aqua=glow(0x46d7ff,0.8), lawn=std(0x9bc68b,{map:grassMap});
+  ab(0,-0.3,0,34,0.6,38,lawn); ab(0,0.02,0,13,0.04,30,std(0xc3d5db,{map:pavingMap}));
   for(const x of [-7.8,7.8]){
     ab(x,0.15,-3,4.5,0.3,14,alloy);
     for(const z of [-9,-5,-1,3]){
@@ -1862,21 +1912,39 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   for(let j=0;j<4;j++){const ring=add(new THREE.TorusGeometry(4.8,0.065,8,48,Math.PI),alloy,0,0.4,-15,academy);ring.rotation.y=j*Math.PI/4;}
   const planet=add(new THREE.SphereGeometry(1.25,24,16),std(0x438bd4),0,2.1,-15,academy);
   const orbit=add(new THREE.TorusGeometry(1.8,0.08,8,48),aqua,0,2.1,-15,academy);orbit.rotation.x=1.15;
-  const academyTitle=labelSprite('Academy of Tomorrow · Planetarium');academyTitle.position.set(0,5.5,-12);academy.add(academyTitle);
-  const academyPrompt=labelSprite('What makes a planet orbit a star?');academyPrompt.position.set(0,2.8,-10);academy.add(academyPrompt);
   for(const x of [-5.8,5.8]) for(let z=-8;z<=10;z+=6){ab(x,0.65,z,0.16,1.3,0.16,alloy);ab(x,1.32,z,0.36,0.18,0.36,aqua);}
+  for(const z of [-9,-4,1,6,11]){
+    for(const sign of [-1,1]){
+      const x=sign*3.7;
+      gb(x,2.23,z,.21,4.5,.21,wood);
+      gb(x,4.45,z,.36,.35,5.15,wood);
+      ab(sign*4.75,2.8,z,.16,5.6,.16,alloy);
+      ab(sign*4.75,5.60,z,.24,.3,5.02,alloy);
+    }
+    for(let j=0;j<5;j++)gb(0,4.72,z+j*.98,8.25,.12,.23,wood);
+    const glassRib=add(new THREE.TorusGeometry(4.75,.095,8,32,Math.PI),aqua,0,5.6,z,academy);
+    glassRib.scale.y=.62;
+  }
+  const globeTexture=artLoader.load('/plaza/cosmic-rocket.webp');globeTexture.encoding=THREE.sRGBEncoding;
+  planet.material.map=globeTexture;planet.material.color.setHex(0xffffff);
+  for(const light of [groveSun,academySun,hallLight]){
+    light.castShadow=true;light.shadow.mapSize.set(512,512);light.shadow.bias=-.00045;
+    Object.assign(light.shadow.camera,{left:-17,right:17,bottom:-17,top:17,near:.4,far:50});
+    light.shadow.camera.updateProjectionMatrix();
+  }
   let inAcademy=false;
   let inGrove=false;
   const hallAvatar = makePerson(avatarOptions.jacket[look.jacket],avatarOptions.skin[look.skin],1.1,look); pavilion.add(hallAvatar);
-  const hallCam = new THREE.PerspectiveCamera(60,1,0.1,100);
+  const updateScenery=landscape(THREE,scene,slots,[pavilion,grove,academy],reflection.texture,materialMaps);
+  const hallCam = new THREE.PerspectiveCamera(71,1,0.1,100);
   let inside = false;
   const hallButton = document.createElement("button"); hallButton.className="pp3d-btn";
   hallButton.textContent="Enter visitor pavilion";
-  hallButton.style.cssText="position:absolute;right:12px;top:42%;z-index:8;max-width:140px;";
+  hallButton.style.cssText="position:absolute;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 92px);z-index:8;max-width:150px;";
   wrap.appendChild(hallButton);
   const groveButton=document.createElement("button"); groveButton.className="pp3d-btn";groveButton.textContent="Visit Give Grove";groveButton.style.cssText="position:absolute;right:12px;top:54%;z-index:8;max-width:140px;";wrap.appendChild(groveButton);
   on(groveButton,"click",()=>{if(inside)return;inGrove=true;hallButton.click();if(!inside)inGrove=false;});
-  const styleButton=document.createElement("button"); styleButton.className="pp3d-btn"; styleButton.textContent="Avatar studio"; styleButton.style.cssText="position:absolute;left:12px;top:calc(32% + 56px);z-index:9"; wrap.appendChild(styleButton);
+  const styleButton=document.createElement("button"); styleButton.className="pp3d-btn"; styleButton.textContent="Avatar studio"; styleButton.style.cssText="position:absolute;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 162px);z-index:9"; wrap.appendChild(styleButton);
   let closeStudio=()=>{};
   cleanups.push(()=>closeStudio());
   function releasePerson(g:any){g.traverse((o:any)=>{if(o.isMesh){if(o.geometry!==personSphere)o.geometry.dispose();o.material.dispose();}});}
@@ -1898,7 +1966,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   // Unified travel directory. District travel uses ordinary movement and existing gates.
   const travel = document.createElement("button");
   travel.className="pp3d-btn alt"; travel.textContent="Explore worlds";
-  travel.style.cssText="position:absolute;right:12px;top:32%;z-index:8;max-width:140px";
+  travel.style.cssText="position:absolute;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 110px);z-index:8";
   wrap.appendChild(travel);
   const directory=document.createElement("div");
   directory.style.cssText="display:none;position:absolute;inset:0;z-index:25;background:#060312f5;color:white;padding:calc(14px + env(safe-area-inset-top)) 14px;touch-action:pan-y;overflow:auto;overscroll-behavior:contain";
@@ -1908,7 +1976,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   let reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let soundVolume = 0.65, vibration = false, stepClock = 0;
   const sensory = document.createElement("button"); sensory.className="pp3d-btn alt"; sensory.textContent="Settings";
-  sensory.style.cssText="position:absolute;left:12px;top:32%;z-index:8;min-height:44px"; wrap.appendChild(sensory);
+  sensory.style.cssText="position:absolute;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 214px);z-index:8;min-height:44px"; wrap.appendChild(sensory);
   const settings = document.createElement("dialog"); settings.style.cssText="background:#102535;color:white;border:1px solid #75a9a8;border-radius:16px;padding:20px;max-width:85vw";
   settings.innerHTML='<h3>Immersion settings</h3><label>Weather <select name="weather" style="background:#102535;padding:8px"><option value="auto">Day cycle</option><option value="clear">Clear</option><option value="rain">Light rain</option></select></label><br><label>Sound volume <input type="range" min="0" max="100" value="65" aria-label="Sound volume"></label><p><label><input type="checkbox" name="vibration"> Enable vibration</label></p><p><label><input type="checkbox" name="motion"> Reduce motion (disable scenic rides)</label></p><button class="pp3d-btn">Done</button>';
   wrap.appendChild(settings);
@@ -1960,13 +2028,13 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   function sensoryStep(dt:number,moving:boolean,rail=false){if(!moving||document.hidden||settings.open){stepClock=0;return;}stepClock+=dt;if(stepClock>(rail?0.55:0.38)){stepClock=0;if(rail)sfx.rail();else sfx.step();}}
 
   const rideCam=new THREE.PerspectiveCamera(65,1,0.1,300);
-  const rideBar=document.createElement("div");rideBar.style.cssText="display:none;position:absolute;inset:0;z-index:30;pointer-events:auto;background:transparent";
+  const rideBar=document.createElement("div");rideBar.className="ride";rideBar.style.cssText="display:none;position:absolute;inset:0;z-index:30;pointer-events:auto;background:transparent";
   const rideStatus=document.createElement("p");rideStatus.style.cssText="position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#102535;color:white;padding:12px;border-radius:12px;white-space:nowrap";
   const exitRide=document.createElement("button");exitRide.className="pp3d-btn";exitRide.textContent="End scenic ride";exitRide.style.cssText="position:absolute;bottom:24px;left:50%;transform:translateX(-50%);min-height:44px";
   rideBar.append(rideStatus,exitRide);wrap.appendChild(rideBar);
-  function stopRide(){riding=false;rideBar.style.display="none";resetStick();walkTarget=null;travel.focus();}
+  function stopRide(){riding=false;rideBar.style.display="none";wrap.classList.remove("riding");resetStick();walkTarget=null;travel.focus();}
   on(exitRide,"click",stopRide);
-  function startRide(){if(reducedMotion){say("Scenic rides are disabled in reduced motion settings.");return;}if(inside||shiftActive||liveOn||$("pp3d-modal").style.display==="flex")return;resetStick();walkTarget=null;autoPilot=false;rideElapsed=0;riding=true;rideBar.style.display="block";exitRide.focus();}
+  function startRide(){if(reducedMotion){say("Scenic rides are disabled in reduced motion settings.");return;}if(inside||shiftActive||liveOn||$("pp3d-modal").style.display==="flex")return;resetStick();walkTarget=null;autoPilot=false;rideElapsed=0;riding=true;rideBar.style.display="block";wrap.classList.add("riding");exitRide.focus();}
   const closeDirectory=()=>{directory.style.display="none";travel.focus();};
   on(travel,"click",()=>{
     if(inside||shiftActive||liveOn||$("pp3d-modal").style.display==="flex"){say("Finish your current activity before traveling.");return;}
@@ -2038,9 +2106,10 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   on(hallButton,"click",()=>{
     if(!inside && (shiftActive || liveOn || $("pp3d-modal").style.display === "flex")) {say("Finish your current activity or turn off Live before visiting.");return;}
     lessonPanel.style.display='none';exhibitButton.style.display='none';nearbyExhibit=-1;
-    inside=!inside; walkTarget=null; autoPilot=false; resetStick();
-    if(inside){if(inAcademy)academy.add(hallAvatar);else if(inGrove)grove.add(hallAvatar);else pavilion.add(hallAvatar);academyButton.style.display="none";groveButton.style.display="none";savedView={yaw,pitch,dist};yaw=0;pitch=0.3;dist=7;hallAvatar.position.set(0,0,10);hallCam.position.set(0,5,14);panel.style.visibility="hidden";hud.style.visibility="hidden";}
+    motor.stop();inside=!inside; walkTarget=null; autoPilot=false; resetStick();
+    if(inside){if(inAcademy)academy.add(hallAvatar);else if(inGrove)grove.add(hallAvatar);else pavilion.add(hallAvatar);academyButton.style.display="none";groveButton.style.display="none";savedView={yaw,pitch,dist};yaw=roomBoom.yaw=0;pitch=roomBoom.pitch=0.3;dist=roomBoom.radius=6;hallAvatar.position.set(0,0,10);hallCam.position.set(0,5,14);panel.style.visibility="hidden";hud.style.visibility="hidden";}
     else {inAcademy=false;academyButton.style.display="";inGrove=false;groveButton.style.display="";pavilion.add(hallAvatar);({yaw,pitch,dist}=savedView);panel.style.visibility="";hud.style.visibility="";drawPanel();drawHud();}
+    rd.shadowMap.needsUpdate=true;
     hallButton.textContent=inside?"Exit to Pillar Plaza":"Enter visitor pavilion";
     hallButton.style.display=inside?"":"none";travel.style.display=inside?"none":"";groveButton.style.display="none";academyButton.style.display="none";
   });
@@ -2130,14 +2199,20 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   on(cv, "pointerdown", (e: PointerEvent) => {
     sfx.unlock();
     hideHint();
+    cv.setPointerCapture(e.pointerId);
+    if (pinch.size) { oid=null; downPos=null; last=null; return; }
     oid = e.pointerId;
     last = [e.clientX, e.clientY];
     downPos = [e.clientX, e.clientY];
   });
   on(cv, "pointermove", (e: PointerEvent) => {
     if (e.pointerId === oid && last && pinch.size < 2) {
-      yaw -= (e.clientX - last[0]) * 0.006;
-      pitch = Math.max(0.1, Math.min(1.2, pitch + (e.clientY - last[1]) * 0.005));
+      if (downPos) {
+        if (Math.hypot(e.clientX-downPos[0], e.clientY-downPos[1]) < 8) return;
+        downPos=null;
+      }
+      yaw -= clamp(e.clientX-last[0],-65,65)*0.004;
+      pitch = clamp(pitch + clamp(e.clientY-last[1],-65,65)*0.003,0.08,0.91);
       last = [e.clientX, e.clientY];
     }
   });
@@ -2153,7 +2228,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
           const r = Math.hypot(hitP.x, hitP.z);
           const cl = r > 145 ? 145 / r : 1;
           walkTarget = { x: hitP.x * cl, z: hitP.z * cl };
-          targetRing.position.set(walkTarget.x, 0.12, walkTarget.z);
+          targetRing.position.set(walkTarget.x,0.35,walkTarget.z);
           targetRingMat.opacity = 0.9;
           sfx.click();
         }
@@ -2182,15 +2257,24 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     if (pinch.size === 2) {
       const [a, b] = [...pinch.values()];
       const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-      dist = Math.max(7, Math.min(26, dist - (d - pinchDist) * 0.05));
+      dist = Math.max(4, Math.min(inside ? 8 : 16, dist - (d - pinchDist) * 0.05));
       pinchDist = d;
     }
   });
   const pinchEnd = (e: PointerEvent) => pinch.delete(e.pointerId);
   on(cv, "pointerup", pinchEnd);
   on(cv, "pointercancel", pinchEnd);
+  on(cv, "lostpointercapture", pinchEnd);
+  on(cv, "lostpointercapture", oend);
+  const interrupt = () => {
+    resetStick(); pinch.clear(); oid=null; downPos=null; last=null;
+    motor.stop(); walkTarget=null; autoPilot=false;
+    for (const k of Object.keys(keys)) keys[k]=0;
+  };
+  on(window,"blur",interrupt);
+  on(document,"visibilitychange",interrupt);
   on(cv, "wheel", (e: WheelEvent) => {
-    dist = Math.max(7, Math.min(26, dist + e.deltaY * 0.01));
+    dist = Math.max(4, Math.min(inside ? 8 : 16, dist + e.deltaY * 0.01));
   }, { passive: true });
 
   // tilt-to-look (phones with a gyroscope; auto-enables on first reading)
@@ -2360,7 +2444,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
         tag.position.set(0, 3.2, 0);
         grp.add(tag);
         const label = labelSprite(pp.name);
-        label.scale.set(8.5, 2.1, 1);
+        label.scale.set(4.5, 1.15, 1);
         label.position.set(0, 4.3, 0);
         grp.add(label);
         grp.position.set(pp.x, 0, pp.z);
@@ -2957,35 +3041,176 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
   on(window, "resize", resize);
   resize();
 
-  const skyDay = new THREE.Color(0x9dc9df);
+  let closed=false, outdoorReflection:any;
+  const panorama=artLoader.load('/plaza/kloppenheim_06.webp',(texture:any)=>{
+    if(closed)return;
+    const filter=new THREE.PMREMGenerator(rd);
+    outdoorReflection=filter.fromEquirectangular(texture);
+    filter.dispose();
+    for(const world of [scene,pavilion,academy,grove])world.environment=outdoorReflection.texture;
+  });
+  panorama.mapping=THREE.EquirectangularReflectionMapping;
+  panorama.encoding=THREE.sRGBEncoding;
+  materialMaps.push(panorama);
+  for(const world of [grove,academy,pavilion])world.background=panorama;
+  const skyUniforms={sky:{value:panorama},daylight:{value:1},high:{value:new THREE.Color()}, horizon:{value:new THREE.Color()}};
+  const dome=new THREE.Mesh(new THREE.SphereGeometry(380,24,12),new THREE.ShaderMaterial({
+    side:THREE.BackSide,depthWrite:false,uniforms:skyUniforms,
+    vertexShader:"varying vec3 dir; void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
+    fragmentShader:`varying vec3 dir;uniform vec3 high;uniform vec3 horizon;uniform sampler2D sky;uniform float daylight;
+      void main(){
+        vec3 d=normalize(dir);
+        vec2 uv=vec2(atan(d.z,d.x)*0.159155+.5,asin(d.y)*.31831+.5);
+        vec3 photo=texture2D(sky,uv).rgb;
+        vec3 gradient=mix(horizon,high,smoothstep(-.04,.58,d.y));
+        gl_FragColor=vec4(mix(gradient,photo,daylight*smoothstep(-.06,.07,d.y)),1.);
+      }`
+  }));
+  dome.renderOrder=-100; scene.add(dome);
+  const haze=new THREE.Color(0xffe1bd);
+  const skyDay = new THREE.Color(0x548db6);
   const skyDusk = new THREE.Color(0xb98086);
   const skyNight = new THREE.Color(0x05051a);
   const tmpC = new THREE.Color();
-  let T = 0.25;
+  let T = 0.135;
   const clock = new THREE.Clock();
+  const blockers = new Map<any, Wall[]>();
+  for(const world of [scene,pavilion,academy,grove]){
+    world.updateMatrixWorld(true);
+    const walls:Wall[]=[];
+    world.traverse((o:any)=>{
+      if (!o.isMesh || o.isInstancedMesh || o.material?.transparent ||
+        !["BoxGeometry","CylinderGeometry"].includes(o.geometry.type)) return;
+      const bounds=new THREE.Box3().setFromObject(o);
+      const {min,max}=bounds;
+      if(max.y<1.65 || min.y>1.8 || max.y-min.y<1.3 || Math.max(max.x-min.x,max.z-min.z)<0.6)return;
+      walls.push({left:min.x-0.14,right:max.x+0.14,front:min.z-0.14,back:max.z+0.14,height:max.y});
+    });
+    if(world===scene){
+      for(const z of zones)for(const sign of [-1,1]){
+        const x=z.x+11.6*sign;
+        walls.push({left:x-0.55,right:x+0.55,front:z.z-9,back:z.z+9,height:5.8});
+      }
+    }
+    blockers.set(world,walls);
+  }
+  batchSolids(THREE,[...slots.map(s=>s.g),pavilion,grove,academy,transit,...trains]);
+  const frameView=(camera:any,rig:Boom,actor:any,world:any,dt:number)=>{
+    const p=actor.position;
+    const eye=rig.follow(p,yaw+(tiltOn?tiltYawSm:0),clamp(pitch+(tiltOn?tiltPitchSm:0),0.08,0.95),dist,dt,blockers.get(world)!);
+    camera.position.set(eye.x,eye.y,eye.z);
+    camera.lookAt(p.x,1.7,p.z);
+    actor.visible=rig.radius>1.1;
+    if(world===scene){
+      const x=eye.x-p.x,z=eye.z-p.z;
+      for(const lamp of lamps){
+        const a=lamp.position.x-p.x,b=lamp.position.z-p.z;
+        const u=clamp((a*x+b*z)/(x*x+z*z),0,1);
+        lamp.visible=Math.hypot(a-u*x,b-u*z)>0.72;
+      }
+    }
+  };
+  let routeGoal:Point|null=null, route:Point[]=[];
+  const basins=Array.from({length:6},(_,i)=>{
+    const a=(i+0.5)*Math.PI/3;
+    return {x:Math.sin(a)*11,z:Math.cos(a)*11,radius:2.85};
+  });
+  function move(actor:any,world:any,dt:number,speed:number){
+    const p=actor.position,oldX=p.x,oldZ=p.z;
+    const v=steering((keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0)+stickX,
+      (keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0)+stickZ,inside?roomBoom.yaw:boom.yaw,speed);
+    if(!walkTarget&&!autoPilot)routeGoal=null;
+    if(v.x||v.z){
+      routeGoal=null;
+      walkTarget=null;
+      if(autoPilot){autoPilot=false;drawPanel();drawHud();}
+    } else if(autoPilot||walkTarget){
+      const goal=autoPilot?zones[autoTarget]:walkTarget!;
+      if(!inside && routeGoal!==goal){
+        routeGoal=goal;
+        const locked=zones.filter((_,i)=>!isOpen(i)).map(z=>({...z,radius:12}));
+        route=planRoute(p,goal,blockers.get(scene)!,[...basins,...locked]);
+      }
+      if(!inside)while(route.length>1&&Math.hypot(route[0].x-p.x,route[0].z-p.z)<.65)route.shift();
+      const target=inside?goal:route[0]??p;
+      const dx=(inside?clamp(target.x,-6,6):target.x)-p.x;
+      const dz=(inside?clamp(target.z,-12,12):target.z)-p.z;
+      const d=Math.hypot(dx,dz);
+      if(autoPilot&&autoPause>0)autoPause-=dt;
+      else if(autoPilot?Math.hypot(goal.x-p.x,goal.z-p.z)<GATE+1:d<0.18){
+        if(autoPilot){
+          autoPause=2.5;
+          do {autoTarget=(autoTarget+1)%zones.length;} while(!isOpen(autoTarget));
+          say("Arrived. Next: "+DIST[autoTarget].n);
+        } else walkTarget=null;
+      } else {
+        const factor=Math.min(speed/Math.max(0.01,d),4);
+        v.x=dx*factor; v.z=dz*factor;
+      }
+    }
+    const moving=motor.step(p,v.x,v.z,dt);
+    if(!inside){
+      for(let i=0;i<6;i++){
+        const a=(i+0.5)*Math.PI/3,x=Math.sin(a)*11,z=Math.cos(a)*11;
+        const d=Math.hypot(p.x-x,p.z-z);
+        if(d<2.85 && d>0){p.x=x+(p.x-x)*2.85/d;p.z=z+(p.z-z)*2.85/d;}
+      }
+      if(selfWaveT<=0){
+        const floor=Math.hypot(p.x,p.z)<15?0.30:zones.some(z=>Math.hypot(p.x-z.x,p.z-z.z)<15)?0.24:0.08;
+        p.y=ease(p.y,floor,15,dt);
+      }
+    }
+    for(const w of blockers.get(world)!){
+      const left=w.left-0.42,right=w.right+0.42,front=w.front-0.42,back=w.back+0.42;
+      if(p.x<=left||p.x>=right||p.z<=front||p.z>=back)continue;
+      if(oldX<=left||oldX>=right){p.x=oldX<=left?left:right; motor.vx=0;}
+      else if(oldZ<=front||oldZ>=back){p.z=oldZ<=front?front:back;motor.vz=0;}
+    }
+    if((walkTarget||autoPilot)&&moving&&Math.hypot(p.x-oldX,p.z-oldZ)<0.0001&&dt>0.006){
+      walkTarget=null;autoPilot=false;motor.stop();drawPanel();drawHud();
+    }
+    actor.rotation.y=motor.heading;
+    animatePerson(actor,motor.phase,moving,dt);
+    sensoryStep(dt,moving);
+  }
+  let quality=2, sampleTime=0,samples=0,slow=0,fast=0;
+  function adapt(elapsed:number){
+    if(!compactGPU || elapsed>0.5 || elapsed<=0)return;
+    sampleTime+=elapsed;samples++;
+    if(sampleTime<2)return;
+    const fps=samples/sampleTime;
+    slow=fps<27?slow+1:0;fast=fps>52?fast+1:0;
+    samples=sampleTime=0;
+    const next=clamp(quality+(slow>=2?-1:fast>=4?1:0),0,2);
+    if(next===quality)return;
+    slow=fast=0;quality=next;
+    rd.setPixelRatio(Math.min(devicePixelRatio,[0.8,1,1.35][quality]));
+    resize();
+  }
   const fv = new THREE.Vector3();
   let raf = 0;
   let frame = 0;
+  let t=0;
   let birdT = 3;
   let lastGateBuzz = -10;
 
   function loop() {
     raf = requestAnimationFrame(loop);
-    const dt = Math.min(clock.getDelta(), 0.05);
-    const t = clock.elapsedTime;
+    const elapsed=clock.getDelta();
+    const dt=Math.min(elapsed,0.10);
     if (document.hidden || settings.open || directory.style.display === "block" ||
-        wrap.querySelector("dialog[open]") || $("pp3d-modal").style.display === "flex") return;
+        wrap.querySelector("dialog[open]") || $("pp3d-modal").style.display === "flex") {motor.stop();return;}
+    t+=dt;
+    adapt(elapsed);
+
+    tiltYawSm=ease(tiltYawSm,tiltYaw,4,dt);tiltPitchSm=ease(tiltPitchSm,tiltPitch,4,dt);
     if(inside){
       const paused=lessonPanel.style.display==='block';
-      const ix=paused?0:(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0)+stickX;
-      const iz=paused?0:(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0)+stickZ;
-      let dx=ix*Math.cos(yaw)+iz*Math.sin(yaw), dz=-ix*Math.sin(yaw)+iz*Math.cos(yaw);
-      if(Math.hypot(ix,iz)>0.08) walkTarget=null;
-      else if(walkTarget){dx=Math.max(-6,Math.min(6,walkTarget.x))-hallAvatar.position.x;dz=Math.max(-12,Math.min(12,walkTarget.z))-hallAvatar.position.z; if(Math.hypot(dx,dz)<0.25){walkTarget=null;dx=dz=0;}}
-      const len=Math.hypot(dx,dz), step=Math.min(5*dt,len);
-      if(len>0.08){hallAvatar.position.x=Math.max(-6,Math.min(6,hallAvatar.position.x+dx/len*step));hallAvatar.position.z=Math.max(-12,Math.min(12,hallAvatar.position.z+dz/len*step));hallAvatar.rotation.y=Math.atan2(dx,dz);}
-      animatePerson(hallAvatar,t*7,len>0.08,dt);
-      sensoryStep(dt,len>0.08); sfx.updateAmbience(10000,10000,yaw,0);
+      const room=inAcademy?academy:inGrove?grove:pavilion;
+      if(!paused)move(hallAvatar,room,dt,4.5);else motor.stop();
+      hallAvatar.position.x=clamp(hallAvatar.position.x,-6,6);
+      hallAvatar.position.z=clamp(hallAvatar.position.z,-12,12);
+      sfx.updateAmbience(10000,10000,yaw,0);
       const hp=hallAvatar.position, hd=Math.min(8,dist);
       nearbyExhibit=-1;
       if (inAcademy || inGrove) nearbyExhibit = inAcademy ? 7 : 6;
@@ -2993,26 +3218,30 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       exhibitButton.style.display=nearbyExhibit>=0&&!paused?'':'none';
       if(nearbyExhibit>=0)exhibitButton.textContent='Explore '+exhibitNames[nearbyExhibit];
       hallCam.aspect=cam.aspect;hallCam.updateProjectionMatrix();
-      hallCam.position.lerp(new THREE.Vector3(Math.max(-9,Math.min(9,hp.x+Math.sin(yaw)*hd*Math.cos(pitch))),2+Math.sin(pitch)*hd,Math.max(-14,Math.min(14,hp.z+Math.cos(yaw)*hd*Math.cos(pitch)))),1-Math.exp(-dt*12));
-      hallCam.lookAt(hp.x,1.8,hp.z);if(inAcademy){planet.rotation.y=t*0.35;orbit.rotation.z=t*0.15;}rd.render(inAcademy?academy:inGrove?grove:pavilion,hallCam);return;
+      frameView(hallCam,roomBoom,hallAvatar,room,dt);if(inAcademy){planet.rotation.y=t*0.35;orbit.rotation.z=t*0.15;}rd.render(inAcademy?academy:inGrove?grove:pavilion,hallCam);return;
     }
-    T = (T + dt / 150) % 1;
+    T = (T + dt / 480) % 1;
     const ang = T * Math.PI * 2;
     const h = Math.sin(ang); // >0 day
     const night = h > 0 ? 0 : Math.min(1, -h * 3);
     const dusk = 1 - Math.min(1, Math.abs(h) * 4);
 
     sun.position.set(Math.cos(ang) * 100, Math.max(h, 0.05) * 100 + 10, 40);
-    sun.target.position.copy(P.position);
-    fv.copy(P.position);
+    fv.set(Math.round(P.position.x/8)*8,0,Math.round(P.position.z/8)*8);
+    sun.target.position.copy(fv);
     sun.position.add(fv);
-    sun.intensity = Math.max(0, h) * 1.35;
+    sun.intensity = Math.max(0,h)*1.85;
     sun.color.setHex(0xfff3df).lerp(new THREE.Color(0xffae70), dusk * 0.65);
     rippleMap.offset.set(t*0.018 % 1,t*0.011 % 1);
-    hemi.intensity = 0.25 + Math.max(0, h) * 0.6;
+    hemi.intensity = 0.18 + Math.max(0,h)*0.45;
     tmpC.copy(h > 0 ? skyDay : skyNight).lerp(skyDusk, dusk * 0.8);
     bgColor.copy(tmpC);
     updateWeather(dt, T);
+    skyUniforms.daylight.value=(1-night)*(weather.value==="rain"?.32:.95);
+    skyUniforms.high.value.copy(bgColor);
+    scene.fog.color.lerp(haze,0.58*(1-night));
+    skyUniforms.horizon.value.copy(scene.fog.color);
+    dome.position.copy(riding?rideCam.position:cam.position);
 
     for(let i=0;i<trains.length;i++){
       const a=t*0.085+i*Math.PI;
@@ -3024,9 +3253,10 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       rideElapsed+=dt; sensoryStep(dt,true,true); sfx.updateAmbience(rideCam.position.x,rideCam.position.z,yaw,1);
       const a=t*0.085;
       rideCam.aspect=cam.aspect;rideCam.updateProjectionMatrix();
-      rideCam.position.set(Math.sin(a)*(railRadius+0.9),railHeight+3.1,Math.cos(a)*(railRadius+0.9));
-      rideCam.lookAt(Math.sin(a+0.32)*railRadius,railHeight-1.5,Math.cos(a+0.32)*railRadius);
+      rideCam.position.set(Math.sin(a)*(railRadius+0.9),railHeight+8.4,Math.cos(a)*(railRadius+0.9));
+      rideCam.lookAt(Math.sin(a+0.4)*(railRadius-8),railHeight-2,Math.cos(a+0.4)*(railRadius-8));
       rideStatus.textContent="Pillar Transit · "+Math.max(0,Math.ceil(2*Math.PI/0.085-rideElapsed))+"s remaining";
+      rideCam.updateMatrixWorld();updateScenery(rideCam.position,quality,rideCam);
       rd.render(scene,rideCam);
       if(rideElapsed>=2*Math.PI/0.085)stopRide();
       return;
@@ -3068,90 +3298,15 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       if (c.g.position.x > 140) c.g.position.x = -140;
     });
 
-    // movement
-    const ix =
-      (keys.d || keys.arrowright ? 1 : 0) - (keys.a || keys.arrowleft ? 1 : 0) + stickX;
-    const iz =
-      (keys.s || keys.arrowdown ? 1 : 0) - (keys.w || keys.arrowup ? 1 : 0) + stickZ;
-    const l = Math.hypot(ix, iz);
-    let nx = ix, nz = iz;
-    if (l > 1) {
-      nx /= l;
-      nz /= l;
-    }
-    if (l > 0.08 && autoPilot) { autoPilot = false; drawPanel(); drawHud(); }
-    if (autoPilot) {
-      // guided tour: walks between open districts, pausing at each
-      if (autoPause > 0) {
-        autoPause -= dt;
-        vel = 0;
-      } else {
-        const z = zones[autoTarget];
-        const dx = z.x - P.position.x, dz = z.z - P.position.z;
-        const dd = Math.hypot(dx, dz);
-        if (dd < GATE + 1) {
-          autoPause = 2.5;
-          let next = (autoTarget + 1) % 6;
-          for (let k = 0; k < 6; k++) { if (isOpen(next)) break; next = (next + 1) % 6; }
-          autoTarget = next;
-          say("Arrived. Next: " + DIST[autoTarget].e + " " + DIST[autoTarget].n);
-        } else {
-          const sp = 8;
-          P.position.x += (dx / dd) * sp * dt;
-          P.position.z += (dz / dd) * sp * dt;
-          const tf = Math.atan2(dx, dz);
-          let df = tf - face;
-          df = Math.atan2(Math.sin(df), Math.cos(df));
-          face += df * Math.min(1, dt * 10);
-          bob += dt * sp * 1.2;
-          vel = 1;
-        }
-      }
-    } else if (walkTarget && l <= 0.08) {
-      // tap-to-move
-      const dx = walkTarget.x - P.position.x, dz = walkTarget.z - P.position.z;
-      const dd = Math.hypot(dx, dz);
-      if (dd < 0.8) {
-        walkTarget = null;
-        vel = 0;
-      } else {
-        const sp = 9;
-        P.position.x += (dx / dd) * sp * dt;
-        P.position.z += (dz / dd) * sp * dt;
-        const tf = Math.atan2(dx, dz);
-        let df = tf - face;
-        df = Math.atan2(Math.sin(df), Math.cos(df));
-        face += df * Math.min(1, dt * 11);
-        bob += dt * sp * 1.3;
-        vel = 1;
-      }
-    } else if (l > 0.08) {
-      if (autoPilot) { autoPilot = false; drawPanel(); drawHud(); }
-      walkTarget = null;
-      const sp = 9 * Math.min(1, l);
-      const c = Math.cos(yaw), s = Math.sin(yaw);
-      const mx = nx * c + nz * s;
-      const mz = -nx * s + nz * c;
-      P.position.x += mx * sp * dt;
-      P.position.z += mz * sp * dt;
-      const tf = Math.atan2(mx, mz);
-      let df = tf - face;
-      df = Math.atan2(Math.sin(df), Math.cos(df));
-      face += df * Math.min(1, dt * 12);
-      bob += dt * sp * 1.4;
-      vel = 1;
-    } else {
-      vel = 0;
-    }
+    move(P,scene,dt,7);
+    face=motor.heading;
     // keep the kid inside the world
     const pr = Math.hypot(P.position.x, P.position.z);
     if (pr > 150) {
       P.position.x *= 150 / pr;
       P.position.z *= 150 / pr;
     }
-    P.rotation.y = face;
-    animatePerson(P, bob, vel > 0, dt);
-    sensoryStep(dt,vel>0);
+
     // Mentors pause and face the player while a conversation is open.
     plazaNight = h <= 0;
     if ($("pp3d-modal").style.display !== "flex") activeConversation = -1;
@@ -3165,6 +3320,12 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       w.speed = NPC_PERSONALITIES[k].speed * (plazaNight ? 0.65 : 1);
     });
     stepWalkers(dt, t);
+    for (const walker of walkers){
+      const pos=walker.g.position;
+      const d=Math.hypot(pos.x-P.position.x,pos.z-P.position.z);
+      walker.g.visible=d<(quality===0?26:46);
+      if(Math.hypot(pos.x,pos.z)<15)pos.y+=0.3;
+    }
     // live peers glide toward their latest heartbeat; sync every ~2s
     stepLivePeers(dt, t);
     liveSyncT += dt;
@@ -3245,9 +3406,9 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       if (!isOpen(i) && d < 12 && d > 0.001) {
         P.position.x = z.x + (dx / d) * 12;
         P.position.z = z.z + (dz / d) * 12;
-        sfx.locked();
+        walkTarget=null; motor.stop();
         if (t - lastGateBuzz > 1.6) {
-          lastGateBuzz = t;
+          lastGateBuzz = t; sfx.locked();
           sfx.buzz([70, 50, 70]);
         }
         say("🔒 " + DIST[i].gate);
@@ -3331,20 +3492,9 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       if (h > 0.2) sfx.bird(Math.random() * 2 - 1);
     }
 
-    // follow camera (blended with tilt-look when enabled)
-    tiltYawSm += (tiltYaw - tiltYawSm) * Math.min(1, dt * 3);
-    tiltPitchSm += (tiltPitch - tiltPitchSm) * Math.min(1, dt * 3);
-    const ey = yaw + (tiltOn ? tiltYawSm : 0);
-    const ep = Math.max(0.1, Math.min(1.2, pitch + (tiltOn ? tiltPitchSm : 0)));
-    const tx = P.position.x, ty = 2, tz = P.position.z;
-    cam.position.lerp(new THREE.Vector3(
-      tx + Math.sin(ey) * Math.cos(ep) * dist,
-      ty + Math.sin(ep) * dist,
-      tz + Math.cos(ey) * Math.cos(ep) * dist,
-    ), 1 - Math.exp(-dt * 12));
-    cam.lookAt(tx, ty, tz);
-    cam.rotation.z = shiftActive ? Math.sin(performance.now() * 0.0018) * 0.07 : 0;
-    if (compactGPU) { rd.shadowMap.autoUpdate = false; rd.shadowMap.needsUpdate = frame % 4 === 1; }
+    frameView(cam,boom,P,scene,dt);
+    cam.updateMatrixWorld();updateScenery(P.position,quality,cam);
+    if(compactGPU){rd.shadowMap.autoUpdate=false;rd.shadowMap.needsUpdate=frame%[6,4,2][quality]===1;}
     rd.render(scene, cam);
   }
 
@@ -3373,6 +3523,13 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       grove.traverse((o:any)=>{for(const r of [o.geometry,...(Array.isArray(o.material)?o.material:[o.material])]){if(r&&!disposed.has(r)){disposed.add(r);if(r.map)r.map.dispose();r.dispose();}}});
       pavilion.traverse((o:any)=>{for(const r of [o.geometry,...(Array.isArray(o.material)?o.material:[o.material])]){if(r&&!disposed.has(r)){disposed.add(r);if(r.map)r.map.dispose();r.dispose();}}});
       transit.traverse((o:any)=>{for(const r of [o.geometry,...(Array.isArray(o.material)?o.material:[o.material])]){if(r&&![facade].includes(r)&&!disposed.has(r)){disposed.add(r);if(r.map)r.map.dispose();r.dispose();}}});
+      scene.traverse((obj:any)=>{
+        if(obj.isInstancedMesh)obj.dispose?.();
+        for(const res of [obj.geometry,...(Array.isArray(obj.material)?obj.material:[obj.material])]){
+          if(!res||disposed.has(res))continue;
+          disposed.add(res);res.map?.dispose();res.dispose();
+        }
+      });
       architectureGeometry.dispose();
       for (const material of [facade, glazing, frameMaterial, windowLight]) material.dispose();
       rainGeo.dispose();
@@ -3380,6 +3537,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
       fountainGeo.dispose();
       fountainMat.dispose();
       materialMaps.forEach(tex=>tex.dispose());
+      closed=true;outdoorReflection?.dispose();
       reflection.dispose();
       rd.dispose();
     } catch {

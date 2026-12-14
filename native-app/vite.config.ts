@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
 import { defineConfig } from "vite";
@@ -74,7 +74,13 @@ export default defineConfig({
     {
       name: "native-brand-assets",
       generateBundle() {
-        for (const fileName of ["splash-launch.mp4", "splash-kids.mp4", "favicon.svg", "logo.png"])
+        for (const fileName of [
+          ...readdirSync(here("../public/plaza")).map((name) => "plaza/" + name),
+          "splash-launch.mp4",
+          "splash-kids.mp4",
+          "favicon.svg",
+          "logo.png",
+        ])
           this.emitFile({
             type: "asset",
             fileName,
