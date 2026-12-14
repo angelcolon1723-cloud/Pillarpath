@@ -382,11 +382,13 @@ export function arcade(scene: T.Scene) {
     mesh.receiveShadow = true;
     scene.add(mesh);
   }
+  let exhibitLight = 1;
   return {
     walls,
-    update(t: number) {
+    update(t: number, dt = 0, shaded = false) {
+      exhibitLight += ((shaded ? 0.2 : 1) - exhibitLight) * -Math.expm1(-4 * Math.max(0, Math.min(0.1, dt)));
       globe.rotation.y = t * 0.48;
-      glow.intensity = 9 + Math.sin(t * 2);
+      glow.intensity = (9 + Math.sin(t * 2)) * exhibitLight;
       foliage.position.x = 0.027 * Math.sin(1.4 * t);
       sun.intensity = 3.12 + 0.22 * Math.cos(t * 0.19);
     },
