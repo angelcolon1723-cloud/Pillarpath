@@ -16,7 +16,7 @@ const options = [
 export function Garden({ exit }: { exit: () => void }) {
   const view = useRef<HTMLCanvasElement>(null),
     stick = useRef<HTMLDivElement>(null),
-    controls = useRef({ panel: "", wave: false, colors: options.map((o) => o[1]) });
+    controls = useRef({ panel: "", wave: false, shaded: false, colors: options.map((o) => o[1]) });
   const [panel, show] = useState(""),
     [near, setNear] = useState(false),
     [inside, setInside] = useState(false),
@@ -217,7 +217,7 @@ export function Garden({ exit }: { exit: () => void }) {
         Math.atan2(Math.sin(diff), Math.cos(diff)) * (dt === 0 ? 1 : 1 - Math.exp(-15 * dt));
       hero.style(c.colors[0], c.colors[1], c.colors[2]);
       hero.animate(t, phase, blend, Math.min(1, wave * 4, (2.15 - wave) * 4));
-      garden.update(t);
+      garden.update(t, dt, c.shaded);
       const eye = boom.follow(p, yaw, style ? 0 : pitch, style ? 1.56 : distance, dt, garden.walls);
       const target = style ? 1.34 : 1.26;
       cam.position.set(eye.x, eye.y + target - 1.7, eye.z);
@@ -290,6 +290,7 @@ export function Garden({ exit }: { exit: () => void }) {
         onClick={() => {
           if (near) {
             setAnswer("");
+            controls.current.shaded = false;
             setActivity(practice.current.reset());
             show("learn");
           } else controls.current.wave = true;
@@ -354,14 +355,18 @@ export function Garden({ exit }: { exit: () => void }) {
                 <p>Compare: with sufficient light, plants can make more sugar than in darkness, when other conditions are equal.</p>
               ) : (
                 <button disabled={!near} onClick={() => {
-                  if (activity.next) setActivity(practice.current.perform(activity.next, near));
+                  if (activity.next) {
+                    const result = practice.current.perform(activity.next, near);
+                    if (result.accepted) controls.current.shaded = activity.next === "change-light";
+                    setActivity(result);
+                  }
                 }}>
                   {activity.next === "set-control" ? "Set equal water and soil" : activity.next === "change-light" ? "Compare light and shade" : "Review the predicted results"}
                 </button>
               )}
             </>
           )}
-          <button onClick={() => show("")}>Return to garden</button>
+          <button onClick={() => { controls.current.shaded = false; show(""); }}>Return to garden</button>
         </section>
       )}
     </div>
