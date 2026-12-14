@@ -15,6 +15,10 @@ export class Motor {
     this.vx = this.vz = 0;
   }
   step(p: Point, x: number, z: number, dt: number) {
+    if (!Number.isFinite(dt) || dt <= 0) return !!(this.vx || this.vz);
+    dt = Math.min(dt, 0.1);
+    x = Number.isFinite(x) ? x : 0;
+    z = Number.isFinite(z) ? z : 0;
     const rate = x || z ? 13 : 23;
     const vx = ease(this.vx, x, rate, dt),
       vz = ease(this.vz, z, rate, dt);
@@ -34,6 +38,7 @@ export class Motor {
   }
 }
 export function steering(x: number, z: number, yaw: number, speed: number) {
+  if (![x, z, yaw, speed].every(Number.isFinite) || speed <= 0) return { x: 0, z: 0 };
   const r = Math.hypot(x, z);
   if (r <= 0.14) return { x: 0, z: 0 };
   const scale = (speed * Math.min(1, (r - 0.14) / 0.86)) / r;
@@ -91,6 +96,8 @@ export function planRoute(
   walls: Wall[],
   exclusions: (Point & { radius: number })[],
 ) {
+  if (![start.x, start.z, goal.x, goal.z].every(Number.isFinite)) return [];
+  if (Math.hypot(start.x, start.z) > 150) return [];
   const n = 307,
     half = 153;
   const at = (x: number, z: number) => (z + half) * n + x + half;
@@ -108,10 +115,11 @@ export function planRoute(
     }
   }
   for (const e of exclusions) {
+    if (![e.x, e.z, e.radius].every(Number.isFinite) || e.radius < 0) continue;
     const r = e.radius + 0.75;
-    for (let z = Math.ceil(e.z - r); z <= e.z + r; z++)
-      for (let x = Math.ceil(e.x - r); x <= e.x + r; x++) {
-        if ((x - e.x) ** 2 + (z - e.z) ** 2 <= r * r) seen[at(x, z)] = -1;
+    for (let z = Math.max(-150, Math.ceil(e.z - r)); z <= Math.min(150, e.z + r); z++)
+      for (let x = Math.max(-150, Math.ceil(e.x - r)); x <= Math.min(150, e.x + r); x++) {
+        if (Math.abs(x) <= 150 && Math.abs(z) <= 150 && (x - e.x) ** 2 + (z - e.z) ** 2 <= r * r) seen[at(x, z)] = -1;
       }
   }
   const queue = new Int32Array(n * n);
@@ -151,6 +159,6 @@ export function planRoute(
     if (i - seen[i] !== prev) corners.push(point(i));
     prev = i - seen[i];
   }
-  if (d2 < 0.51) corners[0] = goal;
+  if (d2 < 0.51 && corners.length && Math.hypot(goal.x, goal.z) <= 150) corners[0] = goal;
   return corners.reverse();
 }
