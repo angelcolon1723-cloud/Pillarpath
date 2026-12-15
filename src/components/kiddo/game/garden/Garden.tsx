@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as T from "three";
-import { Boom, Motor, steering, clamp, ease } from "../motion";
+import { GardenCamera } from "./camera";
+import { Motor, steering, clamp, ease } from "../motion";
 import { explorer } from "./explorer";
 import { arcade } from "./arcade";
 import { AmbientTransition } from "../ambientTransition";
@@ -192,7 +193,7 @@ function Visit({
       hero = explorer(status);
     scene.add(hero.root);
     const p = hero.root.position,
-      boom = new Boom(),
+      boom = new GardenCamera(),
       motor = new Motor();
     p.z = 7.45;
     motor.heading = Math.PI;
@@ -209,8 +210,6 @@ function Visit({
       quality = Math.min(devicePixelRatio, 1.6),
       elapsed = 0,
       frames = 0;
-    boom.radius = distance;
-    boom.pitch = pitch;
     function resize() {
       const w = canvas.clientWidth,
         h = canvas.clientHeight;
@@ -381,10 +380,12 @@ function Visit({
         pitch = 0.12;
         distance = 4.26;
       }
+      const axisX = mx + Number(keys.has("KeyD")) - Number(keys.has("KeyA"));
+      const axisZ = my + Number(keys.has("KeyS")) - Number(keys.has("KeyW"));
       const v = steering(
-        mx + Number(keys.has("KeyD")) - Number(keys.has("KeyA")),
-        my + Number(keys.has("KeyS")) - Number(keys.has("KeyW")),
-        boom.yaw,
+        axisX,
+        axisZ,
+        boom.steeringYaw(Math.hypot(axisX, axisZ) > 0.14),
         keys.has("ShiftLeft") || Math.hypot(mx, my) > 0.96 ? 3.22 : 1.63,
       );
       const x = p.x,
@@ -461,7 +462,6 @@ function Visit({
         cam.setViewOffset(w, h, landscape ? w * 0.23 : 0, landscape ? 0 : h * 0.22, w, h);
       } else {
         if (cam.view?.enabled) cam.clearViewOffset();
-        const target = 1.19;
         const eye = boom.follow(
           p,
           yaw,
@@ -469,10 +469,9 @@ function Visit({
           distance * (1 - 0.18 * indoorBlend),
           dt,
           garden.sight,
-          target,
         );
         cam.position.set(eye.x, eye.y, eye.z);
-        cam.lookAt(p.x, target, p.z);
+        cam.lookAt(p.x, boom.focus, p.z);
       }
       if (close !== Math.hypot(p.x, p.z + 6.3) < 2.98) {
         close = !close;
