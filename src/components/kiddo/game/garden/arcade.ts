@@ -1,8 +1,9 @@
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Wall } from "../motion";
-import { threshold } from "./threshold";
-import { themes } from "./fieldwork";
+import { bench, stations, risers } from "./human.ts";
+import { threshold } from "./threshold.ts";
+import { themes } from "./fieldwork.ts";
 import type { ActivityWorld } from "../practiceActivities";
 export function arcade(scene: T.Scene, world: ActivityWorld) {
   const walls: Wall[] = [],
@@ -126,7 +127,7 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
       for (let j = -2; j <= 2; j++) box(teal, s * 7, 2.3, z + j * 0.56, 0.055, 2.48, 0.055);
     }
   }
-  wall(0, -10, 14, 0.4);
+  wall(0, -9.825, 14, 0.75);
   wall(0, 12, 14, 0.4);
   for (const z of [-10, 12]) {
     box(stone, 0, 2.85, z, 14, 5.7, 0.38);
@@ -436,6 +437,58 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
     }
     top(leather, 0, 0.15, 0.13, 0.035, 0.008, 0.43);
   }
+  // The Court has a stepped reading seat and a pair of seed workstations.
+  const packet = new T.Group(),
+    sprout = new T.Group();
+  if (world === "Academy of Tomorrow") {
+    const { x, z } = bench;
+    risers.forEach((h, i) => {
+      const front = 6.5 - i * 0.46,
+        depth = front - 4.03;
+      box(wood, x, h - 0.06, front - depth / 2, 1.24, 0.12, depth);
+      box(brass, x, h, front - 0.03, 1.24, 0.012, 0.03);
+    });
+    wall(x, z, 1.04, 0.5, 0.86);
+    box(teal, x, 0.78, z, 1.08, 0.13, 0.5);
+    for (const side of [-1, 1]) {
+      box(wood, x + 0.44 * side, 0.56, z, 0.08, 0.4, 0.41);
+      box(brass, x + 0.44 * side, 0.96, z - 0.2, 0.048, 0.63, 0.04);
+    }
+    box(wood, x, 1.14, z - 0.21, 1.06, 0.22, 0.06);
+    stations.forEach(({ x, z }, index) => {
+      wall(x, z, 0.72, 0.62, index ? 1.5 : 1.04);
+      box(wood, x, 0.8, z, 0.72, 0.09, 0.62);
+      for (const side of [-1, 1]) box(teal, x + side * 0.3, 0.4, z, 0.055, 0.8, 0.53);
+      box(brass, x, 0.74, z, 0.7, 0.04, 0.6);
+      if (index) {
+        piece(new T.CylinderGeometry(0.23, 0.155, 0.19, 24), teal, x, 0.94, z);
+        piece(new T.CylinderGeometry(0.235, 0.235, 0.032, 24), brass, x, 1.03, z);
+        piece(new T.CylinderGeometry(0.207, 0.207, 0.02, 24), wood, x, 1.05, z);
+        sprout.position.set(x, 1.06, z);
+        for (let i = 0; i < 8; i++) {
+          const leaf = new T.Mesh(new T.SphereGeometry(0.068, 8, 6), greens[i % 3]);
+          leaf.scale.set(1, 3, 0.42);
+          leaf.rotation.set(0.65, i * 0.8, 0.4);
+          leaf.position.set(0.09 * Math.sin(i * 0.8), 0.14, 0.09 * Math.cos(i * 0.8));
+          sprout.add(leaf);
+        }
+      }
+    });
+    const paper = new T.Mesh(new T.BoxGeometry(0.19, 0.24, 0.06), cream);
+    const stripe = new T.Mesh(new T.BoxGeometry(0.195, 0.036, 0.065), teal);
+    stripe.position.y = -0.072;
+    packet.add(paper, stripe);
+    for (const sign of [-1, 1]) {
+      const leaf = new T.Mesh(new T.SphereGeometry(0.032, 10, 6), greens[1]);
+      leaf.scale.set(0.78, 1.65, 1.12);
+      leaf.position.set(0.031 * sign, 0.032, 0);
+      leaf.rotation.z = -sign * 0.61;
+      packet.add(leaf);
+    }
+    packet.position.set(stations[0].x, 0.97, stations[0].z);
+    scene.add(packet, sprout);
+    sprout.visible = false;
+  }
   for (const [m, list] of batches) {
     const mesh = new T.Mesh(mergeGeometries(list), m);
     mesh.castShadow = !m.transparent;
@@ -447,10 +500,24 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
   let exhibitLight = 1;
   return {
     desk,
+    packet,
+    sprout,
     walls,
     doors,
     sight: [
       ...walls,
+      // The sunburst trim and reading-seat back extend beyond their bases.
+      ...(world === "Academy of Tomorrow"
+        ? [
+            {
+              left: bench.x - 0.55,
+              right: bench.x + 0.55,
+              front: bench.z - 0.26,
+              back: bench.z - 0.13,
+              height: 1.32,
+            },
+          ]
+        : []),
       ...doors.leaves,
       { left: -2.1, right: 2.1, front: -0.45, back: 0.45, bottom: 3.16, height: 6.5 },
       { left: -7, right: 7, front: -10, back: 0, bottom: 5.35, height: 10 },

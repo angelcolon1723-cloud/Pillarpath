@@ -63,11 +63,12 @@ export function clearance(
   length: number,
   walls: Wall[],
   focus = 1.7,
+  pad = 0.15,
 ) {
   const ix = 1 / (Math.sin(yaw) * Math.cos(pitch) || 1e-10);
   const iz = 1 / (Math.cos(yaw) * Math.cos(pitch) || 1e-10);
   const iy = 1 / (Math.sin(pitch) || 1e-10);
-  const pad = 0.15;
+
   for (const w of walls) {
     const a = (w.left - pad - p.x) * ix,
       b = (w.right + pad - p.x) * ix;

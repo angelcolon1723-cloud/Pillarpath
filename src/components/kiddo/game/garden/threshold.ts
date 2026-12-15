@@ -1,5 +1,5 @@
 import * as T from "three";
-import { DoorMotion } from "../doorMotion";
+import { DoorMotion } from "../doorMotion.ts";
 import type { ActivityWorld } from "../practiceActivities";
 export function threshold(
   scene: T.Scene,
@@ -126,13 +126,32 @@ export function threshold(
         detail(new T.TorusGeometry(0.75, 0.021, 6, 48), frame).rotation.y = i * 1.05;
       break;
   }
+  let grasp = 0,
+    contact = 0;
+  const handle = { x: 0, y: 1.33, z: 0 };
   return {
     leaves,
+    handle,
+    get grasp() {
+      return grasp;
+    },
     step(x: number, z: number, dt: number, t: number, intensity: number, cameraInDoorway: boolean) {
       const occupied = Math.abs(x) < 2.6 && Math.abs(z) < 2.6;
-      if (Math.abs(x) < 3.1 && Math.abs(z) < 3.55) door.open();
+      // Outside, reach the centre handles before the automatic assist starts.
+      // Keep the inward swing clear when approaching from inside.
+      const atHandle = z >= 0 && z < 0.74 && Math.abs(x) < 0.78;
+      contact = atHandle ? Math.min(0.22, contact + dt) : 0;
+      if (
+        contact >= 0.22 ||
+        (Math.abs(x) < 2.45 && z < 1.1 && z > -3.55 && (z < 0 || Math.abs(x) >= 0.78))
+      )
+        door.open();
       else door.close(occupied || cameraInDoorway);
       const state = door.step(dt, occupied);
+      const side = x >= 0 ? 1 : -1;
+      handle.x = side * (1.96 - 1.7 * Math.cos(state.angle));
+      handle.z = 0.09 - 1.7 * Math.sin(state.angle);
+      grasp += ((atHandle && state.angle < 0.29 ? 1 : 0) - grasp) * -Math.expm1(-22 * dt);
       wings[0].rotation.y = state.angle;
       wings[1].rotation.y = -state.angle;
       const dx = (Math.cos(state.angle) * 1.96) / 8,

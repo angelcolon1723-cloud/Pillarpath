@@ -37,7 +37,7 @@ export class GardenCamera {
     // A predicted pivot inside a wall isn't a valid observation.
     const pivot = clearance(future, 0, 0, 1, walls, this.focus) > 0 ? future : p;
     const room = (angle: number, at = p) =>
-      clearance(at, angle, this.pitch, length, walls, this.focus);
+      clearance(at, angle, this.pitch, length, walls, this.focus, 0.2);
     const framing = Math.min(length, 2.85);
     const stable = Math.min(2.3, framing, room(this.yaw));
     let preferred = this.orbit;
@@ -84,7 +84,28 @@ export class GardenCamera {
     const turn = arc(preferred - this.yaw);
     const rate = Math.abs(input) > 0.01 ? 4 : 3.2;
     this.yaw += clamp(ease(0, turn, 18, dt), -rate * dt, rate * dt);
-    const limit = room(this.yaw);
+    let limit = room(this.yaw);
+    // A narrow aisle, an opening leaf or a sudden reversal can invalidate the
+    // whole local arc. Choose a collision-free view on the same frame rather
+    // than putting the lens inside the avatar. Prefer the nearest usable angle.
+    if (limit < 1.65) {
+      let best = limit,
+        escape = this.yaw;
+      for (let i = 1; i <= 36; i++) {
+        for (const sign of [-1, 1]) {
+          const candidate = this.yaw + (sign * i * Math.PI) / 36;
+          const free = room(candidate);
+          if (free > best) {
+            best = free;
+            escape = candidate;
+          }
+        }
+        if (best >= 2.1) break;
+      }
+      this.yaw = escape;
+      limit = best;
+      this.radius = Math.max(this.radius, Math.min(2.1, limit));
+    }
     const ahead = room(this.yaw + clamp(turn, -0.24, 0.24), pivot);
     const desired = Math.min(limit, Math.max(framing, ahead));
     this.radius = Math.min(limit, ease(this.radius, desired, desired < this.radius ? 14 : 5, dt));

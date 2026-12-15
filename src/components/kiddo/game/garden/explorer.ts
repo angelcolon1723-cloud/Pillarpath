@@ -1,6 +1,9 @@
 import * as T from "three";
+import { neutralPose, type Pose } from "./human";
+import { skinMaterial } from "./complexion";
 const V = T.Vector3,
   Q = T.Quaternion;
+const restPose = neutralPose();
 type GuideData = {
   parts: [string, number, number][];
   pivots: number[][];
@@ -61,9 +64,38 @@ async function loadGuide(i: number) {
       side: T.DoubleSide,
       alphaTest: part >= 3 ? 0.31 : 0,
     });
+    if (part === 0) skinMaterial(m, i);
+    if (part >= 5) {
+      m.alphaTest = 0.21;
+      m.roughness = 0.68;
+      // Desaturate bright edge texels in the hair cards, especially in sun.
+      m.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          "#include <map_fragment>",
+          `
+          #include <map_fragment>
+          diffuseColor.rgb *= smoothstep(.12,.72,diffuseColor.a)*.68+.32;
+        `,
+        );
+      };
+      m.alphaToCoverage = true;
+      tex.anisotropy = 8;
+    }
     if (part === 1) {
+      m.roughness = 0.89;
+      m.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          "#include <map_fragment>",
+          `
+          #include <map_fragment>
+          vec2 thread = vMapUv * 960.0;
+          float strength = 1.0-smoothstep(.4,2.4,length(fwidth(thread)));
+          diffuseColor.rgb *= 1.0 + .052 * strength * sin(thread.x*3.14159)*sin(thread.y*3.14159);
+        `,
+        );
+      };
       m.normalMap = loader.load("/plaza/guide-" + name + "-normal.webp");
-      m.normalScale.set(0.58, 0.58);
+      m.normalScale.set(0.82, 0.82);
     }
     if (part === 4) {
       m.transparent = true;
@@ -72,8 +104,19 @@ async function loadGuide(i: number) {
       m.depthWrite = false;
     }
     if (part === 3) {
+      m.roughness = 0.31;
+      m.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          "#include <map_fragment>",
+          `
+          #include <map_fragment>
+          float iris=1.0-smoothstep(.055,.38,diffuseColor.g);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dot(diffuseColor.rgb,vec3(.22,.72,.06))),iris*.62);
+        `,
+        );
+      };
       m.emissiveMap = tex;
-      m.emissive.setScalar(0.32);
+      m.emissive.setScalar(0.1);
     }
     const mesh = new T.SkinnedMesh(g, m);
     mesh.frustumCulled = false;
@@ -138,6 +181,38 @@ async function loadGuide(i: number) {
     ankle = new V();
   const rotate = (id: number, x: number, z: number, rest: T.Quaternion) =>
     bones[id].quaternion.copy(temp.setFromEuler(rot.set(x, 0, z))).multiply(rest);
+  // Two-link arm IK. Solve in shoulder-parent space, bias the elbow down
+  // and out, then blend back into the animated gait as contact ends.
+  const hand = new V(),
+    goal = new V(),
+    axis = new V(),
+    pole = new V(),
+    elbow = new V(),
+    armQ = new Q(),
+    foreQ = new Q();
+  function reach(id: number, side: number, weight: number) {
+    const a = bones[id],
+      b = bones[id + 1],
+      c = bones[id + 2];
+    const u = b.position.length(),
+      v = c.position.length();
+    a.parent!.worldToLocal(goal).sub(a.position);
+    const d = T.MathUtils.clamp(goal.length(), Math.abs(u - v) + 0.001, u + v - 0.001);
+    axis.copy(goal).normalize();
+    pole.set(0.38 * side, -1, -0.22);
+    pole.addScaledVector(axis, -pole.dot(axis)).normalize();
+    const along = (u * u + d * d - v * v) / (2 * d);
+    elbow
+      .copy(axis)
+      .multiplyScalar(along)
+      .addScaledVector(pole, Math.sqrt(Math.max(0, u * u - along * along)));
+    armQ.setFromUnitVectors(ankle.copy(b.position).normalize(), elbow.normalize());
+    goal.copy(axis).multiplyScalar(d).addScaledVector(elbow, -u).normalize();
+    foreQ.setFromUnitVectors(ankle.copy(c.position).normalize(), goal);
+    foreQ.premultiply(temp.copy(armQ).invert());
+    a.quaternion.slerp(armQ, weight);
+    b.quaternion.slerp(foreQ, weight);
+  }
   function animate(
     t: number,
     phase: number,
@@ -146,8 +221,12 @@ async function loadGuide(i: number) {
     run: number,
     settings: string[],
     reading = 0,
+    pose: Pose = restPose,
   ) {
     const [, hair, tint, skin, nose, accessory] = settings;
+    const { lift: flight, seat, landing, crouch, carry, balance } = pose;
+    const squat = crouch * 0.76 + landing * 0.52;
+    motion *= 1 - flight * 0.75;
     glasses.visible = settings[6] !== "None";
     metal.color.set(
       settings[6] === "Silver" ? "#d0e2ed" : settings[6] === "Gold" ? "#ffc464" : "#221d24",
@@ -164,17 +243,22 @@ async function loadGuide(i: number) {
             ? "#e19643"
             : "#ffffff",
     );
-    smile[0] = 0.18 + 0.48 * wave + 0.06 * Math.sin(t * 1.4);
+    smile[0] = 0.09 + 0.52 * wave + 0.06 * Math.sin(t * 1.4);
     smile[1] = Math.pow(Math.max(0, Math.cos(1.67 * t + 2)), 370);
     smile[2] = Number(nose);
     bones[1].rotation.set(
-      0.008 * Math.sin(t * 2.8) + run * 0.13 + reading * 0.14,
+      0.008 * Math.sin(t * 2.8) +
+        run * 0.13 +
+        reading * 0.14 +
+        squat * 0.45 +
+        pose.reach * 0.38 +
+        flight * 0.13,
       0.095 * motion * Math.sin(phase),
       0.015 * motion * Math.cos(phase),
     );
     bones[3].rotation.set(
-      0.025 * Math.sin(2 * t) + reading * 0.34,
-      (0.083 + 0.066 * reading) * Math.sin(1.6 * t) * (1 - motion),
+      0.025 * Math.sin(2 * t) + reading * 0.34 + pose.reach * 0.27 + carry * 0.1 - squat * 0.25,
+      (0.063 + 0.066 * reading) * Math.sin(1.6 * t) * (1 - motion) + pose.gaze,
       wave * 0.07,
     );
     let min = Infinity;
@@ -191,10 +275,17 @@ async function loadGuide(i: number) {
       const contact = (2 / Math.PI) * Math.asin(curve);
       const stride = motion * Math.asin(sweep * (s * Math.cos(phase) > 0 ? curve : contact)),
         bend = lift * (0.75 + run * 0.4);
-      rotate(k, -stride - 0.38 * lift, 0, thigh);
-      rotate(k + 1, bend, 0, shin);
-      rotate(k + 2, stride - 0.39 * bend, 0, foot);
-      rotate(k + 3, 0.38 * swing - 0.1 * hi, s * (hi * 1.39 + 0.024 * Math.sin(t * 2)), upper);
+      const hip = seat * 1.48 + squat + flight * (0.47 + s * 0.28);
+      const knee = seat * 1.43 + squat * 1.96 + flight * 0.95;
+      rotate(k, -stride - 0.38 * lift - hip, 0, thigh);
+      rotate(k + 1, bend + knee, 0, shin);
+      rotate(k + 2, stride - 0.39 * bend + hip - knee, 0, foot);
+      rotate(
+        k + 3,
+        0.38 * swing - 0.1 * hi - squat * 0.68 - seat * 0.26,
+        s * (flight * 0.64 + balance * 0.48 + hi * 1.39 + 0.024 * Math.sin(t * 2)),
+        upper,
+      );
       rotate(
         k + 4,
         -0.55 * reading - 0.23 * motion - 0.51 * run - 0.3 * hi,
@@ -207,10 +298,31 @@ async function loadGuide(i: number) {
       min = Math.min(min, ankle.y - joints[k + 2].y * scale);
     }
     // Correct the lower supporting ankle without moving the camera pivot.
-    skeletonRoot.position.y += (-spec.bottom * scale - min + 0.006) / scale;
+    skeletonRoot.position.y +=
+      (-spec.bottom * scale - min + group.parent!.position.y + 0.006) / scale;
+    for (const { k, s } of limbs) {
+      const active = pose.hand && pose.reach > 0;
+      if (active || carry > 0.001 || reading > 0.001) {
+        goal.set(s * 0.105, 1.07 + reading * 0.06, 0.36).applyMatrix4(group.parent!.matrixWorld);
+        if (pose.hand)
+          goal.lerp(
+            hand.set(
+              pose.handles ? -s * Math.abs(pose.hand.x) : pose.hand.x + s * 0.045,
+              pose.hand.y,
+              pose.hand.z,
+            ),
+            pose.reach,
+          );
+        reach(k + 3, s, Math.max(pose.reach, carry, reading));
+      }
+    }
   }
   return {
     group,
+    grip(out: T.Vector3) {
+      bones[9].getWorldPosition(out);
+      return out.lerp(bones[15].getWorldPosition(hand), 0.5);
+    },
     animate,
     dispose() {
       rig.dispose();
@@ -234,6 +346,9 @@ export function explorer(status: (message: string) => void) {
     dead = false;
   return {
     root,
+    grip(out: T.Vector3) {
+      return active?.grip(out);
+    },
     dispose() {
       dead = true;
       active?.dispose();
@@ -247,6 +362,7 @@ export function explorer(status: (message: string) => void) {
       run: number,
       settings: string[],
       reading = 0,
+      pose: Pose = restPose,
     ) {
       const index = Number(settings[0]);
       if (requested !== index) {
@@ -268,7 +384,7 @@ export function explorer(status: (message: string) => void) {
             if (!dead && requested === index) status("Explorer unavailable. Choose another guide.");
           });
       }
-      active?.animate(t, phase, blend, wave, run, settings, reading);
+      active?.animate(t, phase, blend, wave, run, settings, reading, pose);
     },
   };
 }

@@ -21,13 +21,28 @@ try {
   await page.addInitScript(() => {
     let n = 0,
       queue = [];
+    // A size assignment after drawing clears the current frame on WebGL.
+    let drew = false;
+    window.clearedFrames = 0;
+    for (const axis of ["width", "height"]) {
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, axis);
+      Object.defineProperty(HTMLCanvasElement.prototype, axis, {
+        ...descriptor,
+        set(value) {
+          if (drew && this.closest("#garden")) window.clearedFrames++;
+          descriptor.set.call(this, value);
+        },
+      });
+    }
     window.requestAnimationFrame = (f) => queue.push(f);
     window.advance = (k) => {
       for (let i = 0; i < k; i++) {
         const q = queue;
         queue = [];
         n += 100;
+        drew = false;
         q.forEach((f) => f(n));
+        drew = false;
       }
     };
     for (const key of [
@@ -36,10 +51,13 @@ try {
       "drawArraysInstanced",
       "drawElementsInstanced",
     ])
-      WebGL2RenderingContext.prototype[key] = () => {};
+      WebGL2RenderingContext.prototype[key] = () => {
+        drew = true;
+      };
   });
   const step = async (n) => {
     await page.evaluate((k) => window.advance(k), n);
+    assert.equal(await page.evaluate(() => window.clearedFrames), 0, "buffer reset after drawing");
     await page.waitForTimeout(130);
   };
   const click = async (s) => {
@@ -52,7 +70,7 @@ try {
       "Outfit 2": "2",
       "Complexion 3": "3",
     }[s];
-    if (category) await page.locator("#garden select").selectOption(category);
+    if (category) await page.locator("#garden select[aria-label=Category]").selectOption(category);
     await page.evaluate(
       (s) =>
         [...document.querySelectorAll("button")]
@@ -79,7 +97,7 @@ try {
   ])
     await click(action);
   const choices = await selected();
-  assert.deepEqual(choices, ["2", "1", "#efb89a", "#ba8468", "0.6", "Ink", "Gold"]);
+  assert.deepEqual(choices, ["2", "1", "#efb89a", "#d4ac94", "0.6", "Ink", "Gold"]);
   await page.reload();
   await step(3);
   assert.deepEqual(await selected(), choices);
@@ -92,7 +110,7 @@ try {
   await touch("Start", 742);
   await step(8);
   await touch("Move", 720);
-  await step(32);
+  await step(40);
   await touch("Cancel");
   await step(6);
   assert.match(await page.locator("body").innerText(), /Explore the Sun/);
@@ -158,7 +176,7 @@ try {
     await click("Menu");
     await click("Customize explorer");
     for (let i = 0; i < 7; i++) {
-      await page.locator("#garden select").selectOption(String(i));
+      await page.locator("#garden select[aria-label=Category]").selectOption(String(i));
       assert.ok(
         await page
           .locator("#garden section")
@@ -192,7 +210,7 @@ try {
     );
     const pad = await page.locator(".pad").boundingBox();
     await touch("Start", pad.y + 8, pad.x + pad.width / 2);
-    await step(37);
+    await step(45);
     await touch("End");
     await step(5);
     await click("Start mission");
@@ -201,6 +219,68 @@ try {
       width === 320 ? /15 minutes/ : /paper bridge/,
     );
     await click("Return to garden");
+  }
+  // Each route begins from a fresh Court. Dispatch touch to real controls.
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: width === 320 ? 480 : 640 });
+    const reset = async () => {
+      await page.reload();
+      await page.waitForSelector("#garden canvas");
+      await step(3);
+    };
+    await reset();
+    const button = async (name) => {
+      const el = page.getByRole("button", { name, exact: true });
+      const box = await el.boundingBox();
+      assert.ok(
+        box &&
+          box.x >= 0 &&
+          box.y >= 0 &&
+          box.x + box.width <= width &&
+          box.y + box.height <= page.viewportSize().height,
+        name,
+      );
+      await el.tap({ timeout: 3000, force: true });
+      await step(11);
+    };
+    const stick = async (dx, dy, n) => {
+      const pad = await page.locator(".pad").boundingBox();
+      await touch("Start", pad.y + pad.height / 2 + dy, pad.x + pad.width / 2 + dx);
+      await step(n);
+      await touch("End");
+      await step(6);
+    };
+    const action = () => page.locator(".action").innerText();
+    await button("Crouch");
+    assert.equal(await page.locator("[aria-label=Crouch]").getAttribute("aria-pressed"), "true");
+    await button("Jump");
+    assert.equal(await page.locator("[aria-label=Crouch]").getAttribute("aria-pressed"), "false");
+    await stick(-34, 0, 5);
+    await stick(0, -34, 2);
+    assert.equal(await action(), "Lift seeds");
+    await button("Lift seeds");
+    assert.equal(await action(), "Return seeds");
+    await stick(34, 0, 9);
+    assert.equal(await action(), "Examine seeds");
+    await button("Examine seeds");
+    assert.match(await page.locator("#garden section").innerText(), /no Units/);
+    await button("Return to garden");
+    await stick(0, -34, 19);
+    await stick(-34, 0, 6);
+    assert.equal(await action(), "Plant seeds");
+    await button("Plant seeds");
+    assert.equal(await action(), "Wave");
+    await reset();
+    await stick(34, 0, 5);
+    await stick(0, -34, 8);
+    assert.equal(await action(), "Sit");
+    await button("Sit");
+    assert.equal(await action(), "Stand");
+    await button("Stand");
+    assert.equal(await action(), "Sit");
+    await stick(0, 34, 8);
+    assert.equal(await action(), "Wave");
+    console.log(width, "touch controls, carry, examine, plant, stairs, sit and stand passed");
   }
   assert.equal(await page.locator("a[href],input,iframe").count(), 0);
   assert.deepEqual(errors, []);

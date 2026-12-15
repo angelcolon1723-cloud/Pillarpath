@@ -343,3 +343,46 @@
 #garden[data-open="book"] .choices {
   gap: 10px;
 }
+
+#garden .category select {
+  min-width: 0;
+}
+#garden .studio .tones {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+}
+#garden .tones button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 3px #173735;
+  outline-color: white;
+}
+#garden section.studio:has(.tones) {
+  max-height: 56dvh;
+  padding: 8px;
+  gap: 5px;
+}
+@media (orientation: landscape) and (min-width: 520px) {
+  #garden section.studio:has(.tones) {
+    max-height: 94dvh;
+  }
+}
+#garden .movement {
+  position: absolute;
+  right: 14px;
+  bottom: calc(111px + env(safe-area-inset-bottom));
+  display: flex;
+  gap: 6px;
+}
+#garden .movement button {
+  padding: 5px 8px;
+  font-size: 13px;
+  min-height: 44px;
+  min-width: 48px;
+  background: #0a3237bf;
+}
+#garden .movement [aria-pressed="true"] {
+  background: #176255;
+}
+#garden .action {
+  min-height: 44px;
+}

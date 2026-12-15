@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import * as T from "three";
+import { Human, stations, overlaps, ground } from "./human";
 import { GardenCamera } from "./camera";
 import { Motor, steering, clamp, ease } from "../motion";
+import { tones, guideDefaults, migrateTone } from "./complexion";
 import { explorer } from "./explorer";
 import { arcade } from "./arcade";
 import { AmbientTransition } from "../ambientTransition";
@@ -15,11 +17,12 @@ const options = [
   ["Guide", "0", "1", "2"],
   ["Hair", "0", "1", "2"],
   ["Outfit", "#ffffff", "#efb89a", "#9cdaca", "#ef94ba"],
-  ["Complexion", "#ffffff", "#e6b6a0", "#ba8468", "#986248"],
+  ["Complexion", ...tones],
   ["Nose", "0", "-0.5", "0.6"],
   ["Shoes", "Original", "Ink", "Amber", "Pine"],
   ["Glasses", "None", "Gold", "Black", "Silver"],
 ];
+const defaults = options.map((o, i) => (i === 3 ? guideDefaults[0] : o[1]));
 const labels = [
   ["Amara", "Eli", "Mei"],
   ["Ponytail", "Crop", "Bob"],
@@ -130,13 +133,22 @@ function Visit({
       close: false,
       panel: "",
       wave: false,
+      jump: false,
+      crouch: false,
+      use: false,
       recenter: false,
       shaded: false,
-      colors: options.map((o) => o[1]),
+      colors: defaults,
+      light: "Neutral",
     });
+  const [light, setLight] = useState("Neutral");
   const [angle, turn] = useState(0),
     [closeup, zoom] = useState(false),
     [message, status] = useState("Preparing explorer…");
+  const [fps, setFps] = useState(0);
+  const [verb, setVerb] = useState("");
+  const [stance, setStance] = useState(false);
+  const [carried, setCarried] = useState(false);
   const [panel, show] = useState(""),
     [atBook, setBook] = useState(false),
     [near, setNear] = useState(false),
@@ -152,6 +164,7 @@ function Visit({
           progress ? "garden-guides-v1:" + progress.scope : "garden-guides-v1",
         ) || "null",
       );
+      if (Array.isArray(data)) data[3] = migrateTone(data[3], Number(data[0]));
       if (
         Array.isArray(data) &&
         data.length === options.length &&
@@ -159,9 +172,10 @@ function Visit({
       )
         return data;
     } catch {}
-    return options.map((o) => o[1]);
+    return defaults;
   });
   useEffect(() => {
+    controls.current.light = light;
     controls.current.panel = panel;
     controls.current.angle = angle;
     controls.current.close = closeup;
@@ -172,7 +186,7 @@ function Visit({
         JSON.stringify(colors),
       );
     } catch {}
-  }, [panel, colors, angle, closeup]);
+  }, [panel, colors, angle, closeup, light]);
   useEffect(() => {
     const canvas = view.current!,
       knob = stick.current!,
@@ -191,7 +205,20 @@ function Visit({
       cam = new T.PerspectiveCamera(52, 1, 0.045, 90),
       garden = arcade(scene, world),
       hero = explorer(status);
+    const studio = new T.Scene();
+    studio.background = new T.Color("#64747b");
+    const keyLight = new T.DirectionalLight(0xffffff, 2.1);
+    keyLight.position.set(-3, 4, 6);
+    studio.add(keyLight, new T.HemisphereLight(0xffffff, 0xdadada, 1.85));
     scene.add(hero.root);
+    const human = new Human(),
+      grip = new T.Vector3();
+    human.steps = academy;
+    let lastVerb = "",
+      carrying = false,
+      sprint = false,
+      wasStyle = false,
+      planted = false;
     const p = hero.root.position,
       boom = new GardenCamera(),
       motor = new Motor();
@@ -210,20 +237,39 @@ function Visit({
       quality = Math.min(devicePixelRatio, 1.6),
       elapsed = 0,
       frames = 0;
+    // Resizing resets the WebGL drawing buffer. Commit size changes only
+    // at the beginning of a frame, including orientation and quality changes.
+    let resizePending = true;
     function resize() {
       const w = canvas.clientWidth,
         h = canvas.clientHeight;
+      if (!w || !h) return;
+      resizePending = false;
       cam.aspect = w / h;
       cam.updateProjectionMatrix();
-      renderer.setPixelRatio(quality);
-      renderer.setSize(w, h, false);
+      renderer.setDrawingBufferSize(w, h, controls.current.panel === "style" ? 1.55 : quality);
     }
-    resize();
     const abort = new AbortController(),
       opt = { signal: abort.signal },
       keys = new Set<string>();
-    window.addEventListener("resize", resize, opt);
+    window.addEventListener(
+      "resize",
+      () => {
+        resizePending = true;
+      },
+      opt,
+    );
     window.addEventListener("keydown", (e) => keys.add(e.code), opt);
+    window.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.repeat || controls.current.panel || e.target instanceof HTMLButtonElement) return;
+        if (e.code === "Space") controls.current.jump = true;
+        if (e.code === "KeyC") controls.current.crouch = true;
+        if (e.code === "KeyE") controls.current.use = true;
+      },
+      opt,
+    );
     window.addEventListener("keyup", (e) => keys.delete(e.code), opt);
     let move = -1,
       pinch = -1,
@@ -235,6 +281,7 @@ function Visit({
       lx = 0,
       ly = 0;
     function center() {
+      sprint = false;
       mx = my = 0;
       move = -1;
       knob.style.transform = "";
@@ -261,6 +308,7 @@ function Visit({
         x = e.clientX - r.x - r.width / 2,
         y = e.clientY - r.y - r.height / 2,
         k = Math.max(32, Math.hypot(x, y));
+      sprint = k > 52;
       mx = x / k;
       my = y / k;
       knob.style.transform = "translate(" + 32 * mx + "px," + 32 * my + "px)";
@@ -357,13 +405,11 @@ function Visit({
       indoorBlend = 0;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     function blocked(x: number, z: number) {
+      const point = { x, z };
       return (
-        garden.doors.leaves.some(
-          (w) => x > w.left - 0.31 && x < w.right + 0.31 && z > w.front - 0.31 && z < w.back + 0.31,
-        ) ||
-        garden.walls.some(
-          (w) => x > w.left - 0.31 && x < w.right + 0.31 && z > w.front - 0.31 && z < w.back + 0.31,
-        )
+        (academy && !human.allowed(point)) ||
+        garden.doors.leaves.some((w) => overlaps(point, w)) ||
+        garden.walls.some((w) => overlaps(point, w))
       );
     }
     function tick(now: number) {
@@ -373,7 +419,21 @@ function Visit({
       t += dt;
       const c = controls.current,
         style = c.panel === "style";
+      if (style !== wasStyle) {
+        wasStyle = style;
+        resizePending = true;
+        elapsed = frames = 0;
+      }
+      if (resizePending) resize();
       if (c.panel) release();
+      if (c.use && academy && !c.panel) human.use(p);
+      if (c.crouch && !human.locked && !human.airborne && !human.carrying)
+        human.crouching = !human.crouching;
+      if (c.jump && !c.panel)
+        human.jump(Math.hypot(mx, my) > 0.14 || motor.vx !== 0 || motor.vz !== 0);
+      if (c.jump || c.crouch || c.use) setStance(human.crouching);
+      c.jump = c.crouch = c.use = false;
+      if (human.locked) motor.stop();
       if (c.recenter) {
         c.recenter = false;
         yaw = motor.heading - Math.PI;
@@ -386,7 +446,17 @@ function Visit({
         axisX,
         axisZ,
         boom.steeringYaw(Math.hypot(axisX, axisZ) > 0.14),
-        keys.has("ShiftLeft") || Math.hypot(mx, my) > 0.96 ? 3.22 : 1.63,
+        human.locked
+          ? 0
+          : human.crouching
+            ? 0.96
+            : human.carrying
+              ? 1.7
+              : sprint || keys.has("ShiftRight")
+                ? 4.35
+                : keys.has("ShiftLeft") || Math.hypot(mx, my) > 0.96
+                  ? 3.22
+                  : 1.63,
       );
       const x = p.x,
         z = p.z;
@@ -397,16 +467,57 @@ function Visit({
         Math.abs(cam.position.x) < 2.55 &&
         (cam.position.z * z <= 0 || (cam.position.z < 0.55 && cam.position.z > -2.5));
       const open = garden.doors.step(x, z, dt, t, weather.particleIntensity, cameraInDoorway);
-      motor.step(p, v.x, v.z, dt);
-      if (blocked(p.x, z)) {
-        p.x = x;
-        motor.vx = 0;
-      }
-      if (blocked(p.x, p.z) || (!open && Math.abs(p.z) < 0.46 && Math.abs(p.x) < 2.1)) {
-        p.z = z;
-        motor.vz = 0;
+      if (!human.locked) motor.step(p, v.x, v.z, dt);
+      if (!human.locked) {
+        if (blocked(p.x, z)) {
+          p.x = x;
+          motor.vx = 0;
+        }
+        // A sprint can cross the entire reach band in a dropped frame. Stop
+        // within arm's length instead of rejecting the same step indefinitely.
+        if (!open && z >= 0.52 && p.z < 0.52 && Math.abs(p.x) < 1.6) p.z = 0.52;
+        if (blocked(p.x, p.z) || (!open && Math.abs(p.z) < 0.46 && Math.abs(p.x) < 2.1)) {
+          p.z = z;
+          motor.vz = 0;
+        }
       }
       const walk = Math.hypot(p.x - x, p.z - z);
+      human.step(p, dt);
+      p.y = human.y;
+      const pose = human.pose;
+      if (!human.locked && !human.carrying && garden.doors.grasp > 0.01) {
+        pose.hand = garden.doors.handle;
+        pose.handles = true;
+        pose.reach = garden.doors.grasp;
+      }
+      const nextVerb = academy ? human.nearby(p) : "";
+      if (nextVerb !== lastVerb) {
+        setVerb(nextVerb);
+        lastVerb = nextVerb;
+      }
+      if (carrying !== human.carrying) {
+        carrying = human.carrying;
+        setCarried(carrying);
+      }
+      if (human.planted && !planted) {
+        planted = true;
+        chime();
+      }
+      pose.gaze = ease(
+        pose.gaze,
+        close && !human.locked && !c.panel
+          ? clamp(
+              Math.atan2(
+                -p.x * Math.cos(motor.heading) + (p.z + 6.3) * Math.sin(motor.heading),
+                -p.x * Math.sin(motor.heading) - (p.z + 6.3) * Math.cos(motor.heading),
+              ),
+              -0.45,
+              0.45,
+            )
+          : 0,
+        6,
+        dt,
+      );
       run = ease(run, dt ? clamp((walk / dt - 1.75) / 1.3, 0, 1) : 0, 12, dt);
       phase += walk * (4.45 - run * 1.4);
       blend = ease(blend, dt ? Math.min(1, (walk / dt) * 1.22) : 0, 18, dt);
@@ -415,7 +526,8 @@ function Visit({
         c.wave = false;
       }
       wave = Math.max(0, wave - dt);
-      if (walk > 0.001 || c.panel) wave = 0;
+      if (walk > 0.001 || c.panel || human.locked || human.carrying || human.airborne || pose.reach)
+        wave = 0;
       const face = style || wave > 0;
       const bookRange = academy && Math.hypot(p.x - garden.desk.x, p.z - garden.desk.z) < 1.52;
       if (byBook !== bookRange) {
@@ -423,12 +535,18 @@ function Visit({
         setBook(byBook);
       }
       reading = ease(reading, c.panel === "book" ? 1 : 0, 9, dt);
-      const heading =
-        c.panel === "book" ? Math.atan2(garden.desk.x - p.x, garden.desk.z - p.z) : motor.heading;
+      const heading = human.locked
+        ? human.facing
+        : garden.doors.grasp > 0.12
+          ? Math.PI
+          : c.panel === "book"
+            ? Math.atan2(garden.desk.x - p.x, garden.desk.z - p.z)
+            : motor.heading;
       const diff = (style ? c.angle : face ? boom.yaw : heading) - hero.root.rotation.y;
       hero.root.rotation.y +=
         Math.atan2(Math.sin(diff), Math.cos(diff)) * (dt === 0 ? 1 : 1 - Math.exp(-15 * dt));
 
+      if (style) p.y = 0;
       hero.animate(
         t,
         phase,
@@ -437,7 +555,21 @@ function Visit({
         run,
         c.colors,
         reading,
+        style ? undefined : pose,
       );
+      if (academy) {
+        garden.packet.visible = !human.planted && !style;
+        garden.sprout.visible = human.planted;
+        if (human.planted) garden.sprout.scale.setScalar(ease(garden.sprout.scale.x, 1, 4, dt));
+        else garden.sprout.scale.setScalar(0.01);
+        if (!style && human.carrying && hero.grip(grip)) {
+          garden.packet.position.lerp(grip, 1 - Math.exp(-24 * dt));
+          garden.packet.rotation.y = hero.root.rotation.y;
+        } else if (!human.carrying) {
+          grip.set(stations[0].x, 0.97, stations[0].z);
+          garden.packet.position.lerp(grip, 1 - Math.exp(-14 * dt));
+        }
+      }
       garden.update(
         t,
         dt,
@@ -453,15 +585,22 @@ function Visit({
         // between shelves. Restore the logical position after rendering.
 
         const landscape = cam.aspect > 1 && canvas.clientWidth >= 520;
-        const focus = c.close ? [1.55, 1.66, 1.49][Number(c.colors[0])] : 0.91;
-        const range = c.close ? 0.9 : 4.05;
-        cam.position.set(0, focus, 7.45 + range);
-        cam.lookAt(0, focus, 7.45);
+        const focus = c.close ? [1.605, 1.71, 1.535][Number(c.colors[0])] : 0.91;
+        const range = c.close ? 0.79 : 4.05;
+        const previewZ = c.light === "Garden" ? -3.85 : 7.45;
+        cam.position.set(0, focus, previewZ + range);
+        cam.lookAt(0, focus, previewZ);
         const w = canvas.clientWidth,
           h = canvas.clientHeight;
-        cam.setViewOffset(w, h, landscape ? w * 0.23 : 0, landscape ? 0 : h * 0.22, w, h);
+        cam.setViewOffset(w, h, landscape ? w * 0.23 : 0, landscape ? 0 : h * 0.245, w, h);
       } else {
         if (cam.view?.enabled) cam.clearViewOffset();
+        boom.focus = ease(
+          boom.focus,
+          1.04 + (academy ? ground(p) : 0) - 0.18 * pose.seat - 0.14 * pose.crouch,
+          8,
+          dt,
+        );
         const eye = boom.follow(
           p,
           yaw,
@@ -501,20 +640,28 @@ function Visit({
         1,
       );
       renderer.toneMappingExposure = sensory.exposure * (0.85 + 0.15 * weather.ambientLight);
-      if (style) p.set(0, 0, 7.45);
-      renderer.render(scene, cam);
-      if (style) p.set(x, 0, z);
+      if (style) {
+        const actualX = p.x,
+          actualZ = p.z;
+        const neutral = c.light === "Neutral";
+        p.set(0, 0, c.light === "Garden" ? -3.85 : 7.45);
+        if (neutral) studio.add(hero.root);
+        renderer.render(neutral ? studio : scene, cam);
+        if (neutral) scene.add(hero.root);
+        p.set(actualX, human.y, actualZ);
+      } else renderer.render(scene, cam);
       frames++;
       elapsed += wallTime;
       if (elapsed > 3) {
+        if (!c.panel && !document.hidden) setFps(Math.round(frames / elapsed));
         const next = clamp(
           quality + (frames / elapsed < 29 ? -0.15 : frames / elapsed > 53 ? 0.08 : 0),
           0.82,
           Math.min(1.6, devicePixelRatio),
         );
-        if (next !== quality) {
+        if (!c.panel && next !== quality) {
           quality = next;
-          resize();
+          resizePending = true;
         }
         elapsed = frames = 0;
       }
@@ -569,10 +716,25 @@ function Visit({
       <div className="pad">
         <div ref={stick} />
       </div>
+      {!panel && verb !== "Stand" && !carried && (
+        <div className="movement">
+          <button
+            aria-label="Crouch"
+            aria-pressed={stance}
+            onClick={() => (controls.current.crouch = true)}
+          >
+            {stance ? "Rise" : "Duck"}
+          </button>
+          <button aria-label="Jump" onClick={() => (controls.current.jump = true)}>
+            Jump
+          </button>
+        </div>
+      )}
       <button
         className="action"
         onClick={() => {
-          if (atBook) {
+          if (verb) controls.current.use = true;
+          else if (atBook) {
             setAnswer("");
             show("book");
           } else if (near) {
@@ -581,27 +743,44 @@ function Visit({
             controls.current.shaded = false;
             setActivity(practice.current.reset());
             show("learn");
-          } else controls.current.wave = true;
+          } else if (carried) show("seeds");
+          else controls.current.wave = true;
         }}
       >
-        {atBook ? "Read journal" : near ? (academy ? "Explore the Sun" : "Start mission") : "Wave"}
+        {verb ||
+          (atBook
+            ? "Read journal"
+            : near
+              ? academy
+                ? "Explore the Sun"
+                : "Start mission"
+              : carried
+                ? "Examine seeds"
+                : "Wave")}
       </button>
       {panel && (
         <section className={panel === "style" ? "studio" : ""}>
           <h2>
-            {panel === "menu"
-              ? "Pillar Plaza"
-              : panel === "book"
-                ? "The seed fund"
-                : panel === "style"
-                  ? "Your explorer"
-                  : panel === "lands"
-                    ? "Choose a workshop"
-                    : academy
-                      ? "The solar garden"
-                      : world}
+            {panel === "seeds"
+              ? "Seed packet"
+              : panel === "menu"
+                ? "Pillar Plaza"
+                : panel === "book"
+                  ? "The seed fund"
+                  : panel === "style"
+                    ? "Your explorer"
+                    : panel === "lands"
+                      ? "Choose a workshop"
+                      : academy
+                        ? "The solar garden"
+                        : world}
           </h2>
-          {panel === "book" ? (
+          {panel === "seeds" ? (
+            <p>
+              Carry the packet to the empty pot by the doors. The Garden journal shows how to save
+              for seeds before spending on pots. This practice earns no Units.
+            </p>
+          ) : panel === "book" ? (
             <>
               <p>You have 12 practice Units. Keep 5 for seeds. How many can you spend on pots?</p>
               <div className="choices">
@@ -668,6 +847,10 @@ function Visit({
               )}
               <button onClick={exit}>Go to Pillar Plaza</button>
               <small>Better than yesterday. · The Society of Becoming.</small>
+              <small>
+                Push past the ring to sprint. Jump while still to hop.{" "}
+                {fps > 0 ? "Last play sample · " + fps + " FPS" : ""}
+              </small>
             </>
           ) : panel === "lands" ? (
             <>
@@ -716,12 +899,19 @@ function Visit({
                   </button>
                 ))}
               </div>
-              <label className="category">
-                Customize
+              <div className="category">
+                {category !== 3 && "Customize"}
                 <select
                   aria-label="Category"
                   value={category}
-                  onChange={(event) => chooseCategory(Number(event.target.value))}
+                  onChange={(event) => {
+                    const n = Number(event.target.value);
+                    chooseCategory(n);
+                    if (n === 3) {
+                      turn(0);
+                      zoom(true);
+                    }
+                  }}
                 >
                   {options.map(([name], index) => (
                     <option key={name} value={index}>
@@ -729,11 +919,22 @@ function Visit({
                     </option>
                   ))}
                 </select>
-              </label>
+                {category === 3 && (
+                  <select
+                    aria-label="Preview lighting"
+                    value={light}
+                    onChange={(e) => setLight(e.target.value)}
+                  >
+                    {["Neutral", "Court", "Garden"].map((v) => (
+                      <option key={v}>{v}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
               {options.map(([label, ...palette], i) =>
                 i !== category ? null : (
                   <div className="row" key={label}>
-                    <div className="choices">
+                    <div className={i === 3 ? "choices tones" : "choices"}>
                       {palette.map((color, j) => (
                         <button
                           key={color}
