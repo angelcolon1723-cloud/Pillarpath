@@ -3119,7 +3119,7 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
     const eye=rig.follow(p,yaw+(tiltOn?tiltYawSm:0),clamp(pitch+(tiltOn?tiltPitchSm:0),0.08,0.95),dist,dt,blockers.get(world)!);
     camera.position.set(eye.x,eye.y,eye.z);
     camera.lookAt(p.x,1.7,p.z);
-    actor.visible=rig.radius>1.1;
+    actor.visible=true;
     if(world===scene){
       const x=eye.x-p.x,z=eye.z-p.z;
       for(const lamp of lamps){

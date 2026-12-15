@@ -145,27 +145,36 @@ async function loadGuide(i: number) {
     wave: number,
     run: number,
     settings: string[],
+    reading = 0,
   ) {
     const [, hair, tint, skin, nose, accessory] = settings;
     glasses.visible = settings[6] !== "None";
-    metal.color.set(settings[6] === "Gold" ? "#ffc464" : "#221d24");
+    metal.color.set(
+      settings[6] === "Silver" ? "#d0e2ed" : settings[6] === "Gold" ? "#ffc464" : "#221d24",
+    );
     meshes[0].material.color.set(skin);
     meshes[1].material.color.set(tint);
     for (let h = 0; h < 3; h++) meshes[5 + h].visible = h === Number(hair);
     meshes[2].material.color.set(
-      accessory === "Ink" ? "#363a46" : accessory === "Amber" ? "#e19643" : "#ffffff",
+      accessory === "Pine"
+        ? "#327669"
+        : accessory === "Ink"
+          ? "#363a46"
+          : accessory === "Amber"
+            ? "#e19643"
+            : "#ffffff",
     );
     smile[0] = 0.18 + 0.48 * wave + 0.06 * Math.sin(t * 1.4);
     smile[1] = Math.pow(Math.max(0, Math.cos(1.67 * t + 2)), 370);
     smile[2] = Number(nose);
     bones[1].rotation.set(
-      0.008 * Math.sin(t * 2.8) - run * 0.13,
+      0.008 * Math.sin(t * 2.8) + run * 0.13 + reading * 0.14,
       0.095 * motion * Math.sin(phase),
       0.015 * motion * Math.cos(phase),
     );
     bones[3].rotation.set(
-      0.025 * Math.sin(2 * t),
-      0.083 * Math.sin(1.6 * t) * (1 - motion),
+      0.025 * Math.sin(2 * t) + reading * 0.34,
+      (0.083 + 0.066 * reading) * Math.sin(1.6 * t) * (1 - motion),
       wave * 0.07,
     );
     let min = Infinity;
@@ -173,15 +182,22 @@ async function loadGuide(i: number) {
       const swing = s * motion * Math.sin(phase),
         lift = motion * Math.max(0, s * Math.cos(phase)),
         hi = s < 0 ? wave : 0;
-      const stride = 0.39 + 0.22 * run,
+      // Use a near-linear support stroke in distance space, retaining a
+      // rounded arc for the lifted leg. Match stride to this rig's leg length.
+      const legLength =
+        (joints[k].distanceTo(joints[k + 1]) + joints[k + 1].distanceTo(joints[k + 2])) * scale;
+      const sweep = Math.min(0.82, Math.PI / (2 * (4.45 - 1.4 * run) * legLength));
+      const curve = s * Math.sin(phase);
+      const contact = (2 / Math.PI) * Math.asin(curve);
+      const stride = motion * Math.asin(sweep * (s * Math.cos(phase) > 0 ? curve : contact)),
         bend = lift * (0.75 + run * 0.4);
-      rotate(k, -stride * swing - 0.38 * lift, 0, thigh);
+      rotate(k, -stride - 0.38 * lift, 0, thigh);
       rotate(k + 1, bend, 0, shin);
-      rotate(k + 2, stride * swing - 0.39 * bend, 0, foot);
+      rotate(k + 2, stride - 0.39 * bend, 0, foot);
       rotate(k + 3, 0.38 * swing - 0.1 * hi, s * (hi * 1.39 + 0.024 * Math.sin(t * 2)), upper);
       rotate(
         k + 4,
-        -0.23 * motion - 0.51 * run - 0.3 * hi,
+        -0.55 * reading - 0.23 * motion - 0.51 * run - 0.3 * hi,
         s * hi * (1.29 + 0.28 * Math.sin(t * 10)),
         lower,
       );
@@ -230,6 +246,7 @@ export function explorer(status: (message: string) => void) {
       wave: number,
       run: number,
       settings: string[],
+      reading = 0,
     ) {
       const index = Number(settings[0]);
       if (requested !== index) {
@@ -251,7 +268,7 @@ export function explorer(status: (message: string) => void) {
             if (!dead && requested === index) status("Explorer unavailable. Choose another guide.");
           });
       }
-      active?.animate(t, phase, blend, wave, run, settings);
+      active?.animate(t, phase, blend, wave, run, settings, reading);
     },
   };
 }

@@ -16,8 +16,8 @@ const options = [
   ["Outfit", "#ffffff", "#efb89a", "#9cdaca", "#ef94ba"],
   ["Complexion", "#ffffff", "#e6b6a0", "#ba8468", "#986248"],
   ["Nose", "0", "-0.5", "0.6"],
-  ["Shoes", "Original", "Ink", "Amber"],
-  ["Glasses", "None", "Gold", "Black"],
+  ["Shoes", "Original", "Ink", "Amber", "Pine"],
+  ["Glasses", "None", "Gold", "Black", "Silver"],
 ];
 const labels = [
   ["Amara", "Eli", "Mei"],
@@ -76,6 +76,7 @@ function Visit({
   earnStamp: () => void;
   progress?: Progress;
 }) {
+  const [category, chooseCategory] = useState(0);
   const academy = world === "Academy of Tomorrow";
   const quiz = adventures.find((a) => a.world === world)!;
   const [weatherMode, setWeather] = useState<"clear" | "rain" | "cloudy">("clear");
@@ -88,6 +89,22 @@ function Visit({
     effects.current = { weatherMode, buzz, sound };
   }, [weatherMode, buzz, sound]);
   const pan = useRef(0);
+  const breeze = useRef<{ gain: GainNode; filter: BiquadFilterNode } | null>(null);
+  function startAir(ac: AudioContext) {
+    const source = ac.createBufferSource(),
+      gain = ac.createGain(),
+      filter = ac.createBiquadFilter();
+    const buffer = ac.createBuffer(1, ac.sampleRate * 3, ac.sampleRate);
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    gain.gain.value = 0;
+    filter.type = "lowpass";
+    source.buffer = buffer;
+    source.loop = true;
+    source.connect(filter).connect(gain).connect(ac.destination);
+    source.start();
+    breeze.current = { gain, filter };
+  }
   function chime() {
     if (effects.current.buzz) navigator.vibrate?.(18);
     const ac = music.current;
@@ -112,6 +129,7 @@ function Visit({
       close: false,
       panel: "",
       wave: false,
+      recenter: false,
       shaded: false,
       colors: options.map((o) => o[1]),
     });
@@ -119,6 +137,7 @@ function Visit({
     [closeup, zoom] = useState(false),
     [message, status] = useState("Preparing explorer…");
   const [panel, show] = useState(""),
+    [atBook, setBook] = useState(false),
     [near, setNear] = useState(false),
     [inside, setInside] = useState(false),
     [answer, setAnswer] = useState(""),
@@ -208,6 +227,9 @@ function Visit({
     window.addEventListener("keydown", (e) => keys.add(e.code), opt);
     window.addEventListener("keyup", (e) => keys.delete(e.code), opt);
     let move = -1,
+      pinch = -1,
+      px = 0,
+      py = 0,
       look = -1,
       mx = 0,
       my = 0,
@@ -220,12 +242,21 @@ function Visit({
     }
     function release() {
       center();
-      look = -1;
+      pinch = look = -1;
       keys.clear();
       motor.stop();
     }
     window.addEventListener("blur", release, opt);
-    document.addEventListener("visibilitychange", release, opt);
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        release();
+        previous = 0;
+        if (document.hidden) void music.current?.suspend();
+        else if (effects.current.sound) void music.current?.resume();
+      },
+      opt,
+    );
     function drag(e: PointerEvent) {
       const r = pad.getBoundingClientRect(),
         x = e.clientX - r.x - r.width / 2,
@@ -238,7 +269,7 @@ function Visit({
     pad.addEventListener(
       "pointerdown",
       (e) => {
-        if (move !== -1) return;
+        if (move !== -1 || controls.current.panel) return;
         move = e.pointerId;
         pad.setPointerCapture(move);
         drag(e);
@@ -256,7 +287,15 @@ function Visit({
     canvas.addEventListener(
       "pointerdown",
       (e) => {
-        if (look !== -1) return;
+        if (controls.current.panel) return;
+        if (look !== -1) {
+          if (pinch !== -1) return;
+          pinch = e.pointerId;
+          px = e.clientX;
+          py = e.clientY;
+          canvas.setPointerCapture(pinch);
+          return;
+        }
         look = e.pointerId;
         canvas.setPointerCapture(look);
         lx = e.clientX;
@@ -268,6 +307,18 @@ function Visit({
     canvas.addEventListener(
       "pointermove",
       (e) => {
+        if (pinch !== -1 && (e.pointerId === pinch || e.pointerId === look)) {
+          const before = Math.hypot(px - lx, py - ly);
+          if (e.pointerId === pinch) {
+            px = e.clientX;
+            py = e.clientY;
+          } else {
+            lx = e.clientX;
+            ly = e.clientY;
+          }
+          distance = clamp(distance + (before - Math.hypot(px - lx, py - ly)) * 0.015, 2.65, 5.4);
+          return;
+        }
         if (e.pointerId !== look) return;
         yaw -= (e.clientX - lx) * 0.008;
         pitch = clamp(pitch + (e.clientY - ly) * 0.005, -0.08, 0.44);
@@ -283,7 +334,13 @@ function Visit({
           (e) => {
             const id = (e as PointerEvent).pointerId;
             if (move === id) center();
-            if (look === id) look = -1;
+            if (pinch === id) pinch = -1;
+            if (look === id) {
+              look = pinch;
+              lx = px;
+              ly = py;
+              pinch = -1;
+            }
           },
           opt,
         );
@@ -295,18 +352,35 @@ function Visit({
       opt,
     );
     const hintTimer = setTimeout(() => tell(false), 6700);
+    let byBook = false,
+      reading = 0,
+      run = 0,
+      indoorBlend = 0;
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     function blocked(x: number, z: number) {
-      return garden.walls.some(
-        (w) => x > w.left - 0.31 && x < w.right + 0.31 && z > w.front - 0.31 && z < w.back + 0.31,
+      return (
+        garden.doors.leaves.some(
+          (w) => x > w.left - 0.31 && x < w.right + 0.31 && z > w.front - 0.31 && z < w.back + 0.31,
+        ) ||
+        garden.walls.some(
+          (w) => x > w.left - 0.31 && x < w.right + 0.31 && z > w.front - 0.31 && z < w.back + 0.31,
+        )
       );
     }
     function tick(now: number) {
-      const dt = previous ? Math.min(0.1, (now - previous) / 1000) : 0;
+      const wallTime = previous ? Math.max(0, (now - previous) / 1000) : 0;
+      const dt = Math.min(0.1, wallTime);
       previous = now;
       t += dt;
       const c = controls.current,
         style = c.panel === "style";
       if (c.panel) release();
+      if (c.recenter) {
+        c.recenter = false;
+        yaw = motor.heading - Math.PI;
+        pitch = 0.12;
+        distance = 4.26;
+      }
       const v = steering(
         mx + Number(keys.has("KeyD")) - Number(keys.has("KeyA")),
         my + Number(keys.has("KeyS")) - Number(keys.has("KeyW")),
@@ -316,13 +390,23 @@ function Visit({
       const x = p.x,
         z = p.z;
       environment.setWeather(effects.current.weatherMode);
-      const weather = environment.step(dt, matchMedia("(prefers-reduced-motion: reduce)").matches);
-      const open = garden.doors.step(x, z, dt, t, weather.particleIntensity);
+      const weather = environment.step(dt, reduced.matches);
+      // Keep doors open until both the visitor and the trailing camera clear the swing.
+      const cameraInDoorway =
+        Math.abs(cam.position.x) < 2.55 &&
+        (cam.position.z * z <= 0 || (cam.position.z < 0.55 && cam.position.z > -2.5));
+      const open = garden.doors.step(x, z, dt, t, weather.particleIntensity, cameraInDoorway);
       motor.step(p, v.x, v.z, dt);
-      if (blocked(p.x, z)) p.x = x;
-      if (blocked(p.x, p.z) || (!open && Math.abs(p.z) < 0.46 && Math.abs(p.x) < 2.1)) p.z = z;
+      if (blocked(p.x, z)) {
+        p.x = x;
+        motor.vx = 0;
+      }
+      if (blocked(p.x, p.z) || (!open && Math.abs(p.z) < 0.46 && Math.abs(p.x) < 2.1)) {
+        p.z = z;
+        motor.vz = 0;
+      }
       const walk = Math.hypot(p.x - x, p.z - z);
-      const run = dt ? clamp((walk / dt - 1.75) / 1.3, 0, 1) : 0;
+      run = ease(run, dt ? clamp((walk / dt - 1.75) / 1.3, 0, 1) : 0, 12, dt);
       phase += walk * (4.45 - run * 1.4);
       blend = ease(blend, dt ? Math.min(1, (walk / dt) * 1.22) : 0, 18, dt);
       if (c.wave) {
@@ -330,25 +414,66 @@ function Visit({
         c.wave = false;
       }
       wave = Math.max(0, wave - dt);
+      if (walk > 0.001 || c.panel) wave = 0;
       const face = style || wave > 0;
-      const diff = (face ? boom.yaw + (style ? c.angle : 0) : motor.heading) - hero.root.rotation.y;
+      const bookRange = academy && Math.hypot(p.x - garden.desk.x, p.z - garden.desk.z) < 1.52;
+      if (byBook !== bookRange) {
+        byBook = bookRange;
+        setBook(byBook);
+      }
+      reading = ease(reading, c.panel === "book" ? 1 : 0, 9, dt);
+      const heading =
+        c.panel === "book" ? Math.atan2(garden.desk.x - p.x, garden.desk.z - p.z) : motor.heading;
+      const diff = (style ? c.angle : face ? boom.yaw : heading) - hero.root.rotation.y;
       hero.root.rotation.y +=
         Math.atan2(Math.sin(diff), Math.cos(diff)) * (dt === 0 ? 1 : 1 - Math.exp(-15 * dt));
 
-      hero.animate(t, phase, blend, Math.min(1, wave * 4, (2.15 - wave) * 4), run, c.colors);
-      garden.update(t, dt, c.shaded);
-      const eye = boom.follow(
-        p,
-        yaw,
-        style ? 0 : pitch,
-        style ? (c.close ? 0.74 : 3.95) : distance,
-        dt,
-        garden.walls,
+      hero.animate(
+        t,
+        phase,
+        blend,
+        Math.min(1, wave * 4, (2.15 - wave) * 4),
+        run,
+        c.colors,
+        reading,
       );
-      const target = style ? (c.close ? [1.49, 1.6, 1.43][Number(c.colors[0])] : 0.105) : 1.26;
-      cam.position.set(eye.x, eye.y + target - 1.7, eye.z);
-      cam.lookAt(p.x, target, p.z);
-      hero.root.visible = boom.radius > 0.66;
+      garden.update(
+        t,
+        dt,
+        c.shaded,
+        weather.ambientLight,
+        weather.vegetationMotion,
+        quality < 1,
+        cam.position.z,
+      );
+      indoorBlend = ease(indoorBlend, clamp((1.5 - p.z) / 3, 0, 1), 6, dt);
+      if (style) {
+        // Preview on a clear strip of the court even if the explorer is
+        // between shelves. Restore the logical position after rendering.
+
+        const landscape = cam.aspect > 1 && canvas.clientWidth >= 520;
+        const focus = c.close ? [1.55, 1.66, 1.49][Number(c.colors[0])] : 0.91;
+        const range = c.close ? 0.9 : 4.05;
+        cam.position.set(0, focus, 7.45 + range);
+        cam.lookAt(0, focus, 7.45);
+        const w = canvas.clientWidth,
+          h = canvas.clientHeight;
+        cam.setViewOffset(w, h, landscape ? w * 0.23 : 0, landscape ? 0 : h * 0.22, w, h);
+      } else {
+        if (cam.view?.enabled) cam.clearViewOffset();
+        const target = 1.19;
+        const eye = boom.follow(
+          p,
+          yaw,
+          pitch + 0.12 * indoorBlend,
+          distance * (1 - 0.18 * indoorBlend),
+          dt,
+          garden.sight,
+          target,
+        );
+        cam.position.set(eye.x, eye.y, eye.z);
+        cam.lookAt(p.x, target, p.z);
+      }
       if (close !== Math.hypot(p.x, p.z + 6.3) < 2.98) {
         close = !close;
         setNear(close);
@@ -359,18 +484,32 @@ function Visit({
         setInside(indoors);
       }
       const sensory = ambient.step(indoors, dt, effects.current.sound);
+      if (breeze.current && music.current) {
+        const ac = music.current;
+        breeze.current.gain.gain.setTargetAtTime(
+          document.hidden
+            ? 0
+            : (0.018 + weather.rain * 0.063) * (sensory.outdoor + 0.19 * sensory.indoor),
+          ac.currentTime,
+          0.09,
+        );
+        breeze.current.filter.frequency.value =
+          410 + weather.rain * 2700 + Math.sin(t * 0.72) * 100;
+      }
       pan.current = clamp(
         (-p.x * Math.cos(boom.yaw) + (p.z + 6.3) * Math.sin(boom.yaw)) / 4,
         -1,
         1,
       );
       renderer.toneMappingExposure = sensory.exposure * (0.85 + 0.15 * weather.ambientLight);
+      if (style) p.set(0, 0, 7.45);
       renderer.render(scene, cam);
+      if (style) p.set(x, 0, z);
       frames++;
-      elapsed += dt;
+      elapsed += wallTime;
       if (elapsed > 3) {
         const next = clamp(
-          quality + (frames / elapsed < 25 ? -0.15 : frames / elapsed > 53 ? 0.08 : 0),
+          quality + (frames / elapsed < 29 ? -0.15 : frames / elapsed > 53 ? 0.08 : 0),
           0.82,
           Math.min(1.6, devicePixelRatio),
         );
@@ -389,6 +528,8 @@ function Visit({
       scene.environment?.dispose();
       garden.doors.dispose();
       music.current?.close();
+      music.current = null;
+      breeze.current = null;
       hero.dispose();
       scene.traverse((o) => {
         if (o instanceof T.Mesh) {
@@ -404,26 +545,38 @@ function Visit({
     };
   }, []);
   return (
-    <div id="garden">
+    <div id="garden" data-open={panel || undefined}>
       <canvas ref={view} />
       <header>
         <span>
           <small>PILLAR PLAZA</small>
           {academy ? (inside ? "Reading Garden" : "Orchard Court") : world}
         </span>
+        <button
+          className="center-view"
+          aria-label="Recenter camera"
+          onClick={() => {
+            controls.current.recenter = true;
+          }}
+        >
+          ◎
+        </button>
         <button onClick={() => show("menu")} aria-label="Menu">
           •••
         </button>
       </header>
       {message && <aside>{message}</aside>}
-      {!panel && !message && hint && <aside>Push fully to run · Drag to look</aside>}
+      {!panel && !message && hint && <aside>Drag to look · Pinch to zoom</aside>}
       <div className="pad">
         <div ref={stick} />
       </div>
       <button
         className="action"
         onClick={() => {
-          if (near) {
+          if (atBook) {
+            setAnswer("");
+            show("book");
+          } else if (near) {
             setAnswer("");
             solve(false);
             controls.current.shaded = false;
@@ -432,22 +585,46 @@ function Visit({
           } else controls.current.wave = true;
         }}
       >
-        {near ? (academy ? "Explore the Sun" : "Start mission") : "Wave"}
+        {atBook ? "Read journal" : near ? (academy ? "Explore the Sun" : "Start mission") : "Wave"}
       </button>
       {panel && (
         <section className={panel === "style" ? "studio" : ""}>
           <h2>
             {panel === "menu"
               ? "Pillar Plaza"
-              : panel === "style"
-                ? "Your explorer"
-                : panel === "lands"
-                  ? "Choose a workshop"
-                  : academy
-                    ? "The solar garden"
-                    : world}
+              : panel === "book"
+                ? "The seed fund"
+                : panel === "style"
+                  ? "Your explorer"
+                  : panel === "lands"
+                    ? "Choose a workshop"
+                    : academy
+                      ? "The solar garden"
+                      : world}
           </h2>
-          {panel === "menu" ? (
+          {panel === "book" ? (
+            <>
+              <p>You have 12 practice Units. Keep 5 for seeds. How many can you spend on pots?</p>
+              <div className="choices">
+                {[5, 7, 12].map((n) => (
+                  <button
+                    key={n}
+                    onClick={() => {
+                      setAnswer(
+                        n === 7
+                          ? "Exactly! Set 5 aside first. The other 7 can buy pots."
+                          : "Try subtracting the seed savings from 12.",
+                      );
+                      if (n === 7) chime();
+                    }}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+              <p role="status">{answer || "Practice only. Your Vault stays unchanged."}</p>
+            </>
+          ) : panel === "menu" ? (
             <>
               <button onClick={() => show("style")}>Customize explorer</button>
               <button onClick={() => show("lands")}>Explore workshops · {stamps.length}/8</button>
@@ -467,14 +644,17 @@ function Visit({
               {typeof AudioContext !== "undefined" && (
                 <button
                   onClick={() => {
-                    if (!music.current) music.current = new AudioContext();
+                    if (!music.current) {
+                      music.current = new AudioContext();
+                      startAir(music.current);
+                    }
                     void music.current.resume();
                     effects.current.sound = !sound;
                     toggleSound(!sound);
                     chime();
                   }}
                 >
-                  Exhibit sound · {sound ? "On" : "Off"}
+                  Sound · {sound ? "On" : "Off"}
                 </button>
               )}
               {typeof navigator.vibrate === "function" && (
@@ -537,26 +717,43 @@ function Visit({
                   </button>
                 ))}
               </div>
-              {options.map(([label, ...palette], i) => (
-                <div className="row" key={label}>
-                  {label}
-                  <div className="choices">
-                    {palette.map((color, j) => (
-                      <button
-                        key={color}
-                        aria-label={label + " " + (j + 1)}
-                        aria-pressed={colors[i] === color}
-                        style={{ background: color.startsWith("#") ? color : undefined }}
-                        onClick={() =>
-                          change(colors.map((v, k) => (i === k || (!i && k === 1) ? color : v)))
-                        }
-                      >
-                        {labels[i][j] || (!color.startsWith("#") ? color : "")}
-                      </button>
-                    ))}
+              <label className="category">
+                Customize
+                <select
+                  aria-label="Category"
+                  value={category}
+                  onChange={(event) => chooseCategory(Number(event.target.value))}
+                >
+                  {options.map(([name], index) => (
+                    <option key={name} value={index}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {options.map(([label, ...palette], i) =>
+                i !== category ? null : (
+                  <div className="row" key={label}>
+                    <div className="choices">
+                      {palette.map((color, j) => (
+                        <button
+                          key={color}
+                          aria-label={
+                            labels[i][j] || (color.startsWith("#") ? label + " " + (j + 1) : color)
+                          }
+                          aria-pressed={colors[i] === color}
+                          style={{ background: color.startsWith("#") ? color : undefined }}
+                          onClick={() =>
+                            change(colors.map((v, k) => (i === k || (!i && k === 1) ? color : v)))
+                          }
+                        >
+                          {labels[i][j] || (!color.startsWith("#") ? color : "")}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ),
+              )}
             </>
           ) : (
             <>
@@ -619,6 +816,7 @@ function Visit({
             </>
           )}
           <button
+            className="return"
             onClick={() => {
               controls.current.shaded = false;
               show("");

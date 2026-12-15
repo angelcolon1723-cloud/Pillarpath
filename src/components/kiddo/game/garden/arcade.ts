@@ -193,7 +193,7 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
     pi / 2,
   );
   for (const s of [-1, 1]) {
-    wall(s * 4.55, 0, 5.1, 0.54);
+    wall(s * 4.55, 0, 5.24, 0.94);
     box(stone, s * 4.55, 2.95, 0, 5.1, 5.9, 0.54);
     for (const y of [0.29, 0.54, 4.98, 5.21, 5.83, 6])
       box(y === 5.21 ? brass : cream, s * 4.55, y, 0, 5.26, 0.115, 0.82);
@@ -294,7 +294,7 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
   const globe = new T.Group();
   scene.add(globe);
   globe.position.set(0, 1.46, -6.3);
-  wall(0, -6.3, 1.66, 1.66, 2.6);
+  wall(0, -6.3, 1.82, 1.82, 2.6);
   lathe(teal, 0, -6.3, [
     [0.9, 0],
     [0.9, 0.14],
@@ -336,7 +336,7 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
   for (const s of [-1, 1])
     for (const z of [2, 5.8, 9.7, -1.57, -8.86]) {
       const x = s * (z > 0 ? 3.62 : 2.86);
-      wall(x, z, 1.76, 1.76, 2);
+      wall(x, z, 2.12, 2.12, 2.18);
       lathe(teal, x, z, [
         [0.65, 0],
         [0.72, 0.17],
@@ -379,11 +379,63 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
             ],
             5,
           ).scale(1, 1, 0.25);
-    const mesh = new T.InstancedMesh(g, m, leaves[i].length);
-    leaves[i].forEach((a, j) => mesh.setMatrixAt(j, a));
-    mesh.castShadow = true;
-    foliage.add(mesh);
+    // Keep both banks evenly sampled as the visible instance count changes.
+    for (const outside of [false, true]) {
+      const bank = leaves[i].filter((a) => a.elements[14] > 0 === outside);
+      if (!bank.length) continue;
+      for (let j = bank.length - 1; j > 0; j--) {
+        const n = Math.floor(random() * (j + 1));
+        [bank[j], bank[n]] = [bank[n], bank[j]];
+      }
+      const mesh = new T.InstancedMesh(g, m, bank.length);
+      bank.forEach((a, j) => mesh.setMatrixAt(j, a));
+      mesh.computeBoundingSphere();
+      mesh.userData.center = outside ? 5.8 : -5;
+      mesh.castShadow = true;
+      foliage.add(mesh);
+    }
   });
+  // A sloped reading stand beside the west shelves. All detail is batched
+  // into the existing material groups, including the facing pages and type.
+  const desk = { x: -2.56, z: -4.35 };
+  if (world === "Academy of Tomorrow") {
+    const { x, z } = desk;
+    wall(x, z, 1.28, 0.82, 1.28);
+    for (const sign of [-1, 1]) {
+      box(wood, x + sign * 0.48, 0.48, z, 0.1, 0.96, 0.61);
+      box(brass, x + sign * 0.48, 0.1, z, 0.12, 0.08, 0.66);
+    }
+    box(wood, x, 0.5, z - 0.18, 1, 0.35, 0.08);
+    const slope = 0.34;
+    function top(
+      m: T.Material,
+      offset: number,
+      y: number,
+      d: number,
+      w: number,
+      h: number,
+      l: number,
+    ) {
+      piece(
+        new T.BoxGeometry(w, h, l),
+        m,
+        x + offset,
+        1 + y * Math.cos(slope) - d * Math.sin(slope),
+        z + y * Math.sin(slope) + d * Math.cos(slope),
+        slope,
+      );
+    }
+    top(wood, 0, 0, 0, 1.28, 0.1, 0.8);
+    top(brass, 0, 0.08, 0.34, 1.24, 0.09, 0.045);
+    top(leather, 0, 0.07, 0, 0.94, 0.04, 0.61);
+    for (const sign of [-1, 1]) {
+      top(cream, sign * 0.22, 0.115, 0, 0.43, 0.055, 0.56);
+      top(teal, sign * 0.22, 0.145, -0.18, 0.23, 0.004, 0.045);
+      for (let i = 0; i < 7; i++)
+        top(wood, sign * 0.22, 0.145, -0.09 + i * 0.045, i % 3 ? 0.33 : 0.24, 0.004, 0.01);
+    }
+    top(leather, 0, 0.15, 0.13, 0.035, 0.008, 0.43);
+  }
   for (const [m, list] of batches) {
     const mesh = new T.Mesh(mergeGeometries(list), m);
     mesh.castShadow = !m.transparent;
@@ -394,15 +446,39 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
   const doors = threshold(scene, teal, brass, glass, world);
   let exhibitLight = 1;
   return {
+    desk,
     walls,
     doors,
-    update(t: number, dt = 0, shaded = false) {
+    sight: [
+      ...walls,
+      ...doors.leaves,
+      { left: -2.1, right: 2.1, front: -0.45, back: 0.45, bottom: 3.16, height: 6.5 },
+      { left: -7, right: 7, front: -10, back: 0, bottom: 5.35, height: 10 },
+      ...[-1, 1].map((s) => ({
+        left: 5.9 * s - 1.1,
+        right: 5.9 * s + 1.1,
+        front: -10,
+        back: 0,
+        bottom: 3.56,
+        height: 6,
+      })),
+    ],
+    update(t: number, dt = 0, shaded = false, daylight = 1, wind = 0.18, low = false, cameraZ = 0) {
       exhibitLight +=
         ((shaded ? 0.2 : 1) - exhibitLight) * -Math.expm1(-4 * Math.max(0, Math.min(0.1, dt)));
       globe.rotation.y = t * 0.48;
       glow.intensity = (9 + Math.sin(t * 2)) * exhibitLight;
-      foliage.position.x = 0.027 * Math.sin(1.4 * t);
-      sun.intensity = 3.12 + 0.22 * Math.cos(t * 0.19);
+      foliage.position.x = 0.1 * wind * Math.sin(1.4 * t);
+      // Distant or low-tier foliage retains its colour without shadow pass work.
+      foliage.children.forEach((m) => {
+        if (!(m instanceof T.InstancedMesh)) return;
+        const far = Math.abs(cameraZ - m.userData.center) > 10;
+        m.count = Math.ceil(m.instanceMatrix.count * (far ? 0.48 : low ? 0.78 : 1));
+        m.castShadow = !low && !far;
+      });
+      sun.position.x = 7 * Math.cos(t / 120);
+      scene.environmentIntensity = 0.2 + 0.24 * daylight;
+      sun.intensity = 0.48 + 3.1 * daylight;
     },
   };
 }

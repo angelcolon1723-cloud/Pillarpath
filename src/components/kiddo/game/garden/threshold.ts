@@ -27,6 +27,15 @@ export function threshold(
     rail(0.98, 1.88, 0.035, 2.41, metal);
     return leaf;
   });
+  // Short boxes follow each leaf, avoiding a single diagonal bounding box
+  // across the doorway. Allocate once and update in place.
+  const leaves = Array.from({ length: 16 }, () => ({
+    left: 0,
+    right: 0,
+    front: 0,
+    back: 0,
+    height: 3.18,
+  }));
   const rain = new T.BufferGeometry(),
     drops = new Float32Array(420 * 6);
   for (let i = 0; i < drops.length; i += 6) {
@@ -118,13 +127,25 @@ export function threshold(
       break;
   }
   return {
-    step(x: number, z: number, dt: number, t: number, intensity: number) {
+    leaves,
+    step(x: number, z: number, dt: number, t: number, intensity: number, cameraInDoorway: boolean) {
       const occupied = Math.abs(x) < 2.6 && Math.abs(z) < 2.6;
       if (Math.abs(x) < 3.1 && Math.abs(z) < 3.55) door.open();
-      else door.close(occupied);
+      else door.close(occupied || cameraInDoorway);
       const state = door.step(dt, occupied);
       wings[0].rotation.y = state.angle;
       wings[1].rotation.y = -state.angle;
+      const dx = (Math.cos(state.angle) * 1.96) / 8,
+        dz = (Math.sin(state.angle) * 1.96) / 8;
+      leaves.forEach((w, i) => {
+        const sign = i < 8 ? -1 : 1,
+          j = i % 8;
+        const cx = sign * (1.96 - (j + 0.5) * dx);
+        w.left = cx - dx / 2 - 0.1;
+        w.right = cx + dx / 2 + 0.1;
+        w.front = -(j + 1) * dz - 0.1;
+        w.back = -j * dz + 0.1;
+      });
       group.rotation.y = 0.44 * Math.sin(t * 0.65);
       water.visible = intensity > 0.015;
       water.material.opacity = intensity * 0.73;

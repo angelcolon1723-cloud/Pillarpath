@@ -1,5 +1,12 @@
 export type Point = { x: number; z: number };
-export type Wall = { left: number; right: number; front: number; back: number; height: number };
+export type Wall = {
+  left: number;
+  right: number;
+  front: number;
+  back: number;
+  bottom?: number;
+  height: number;
+};
 export const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 export function ease(a: number, b: number, rate: number, dt: number) {
   return Math.abs(a - b) < 0.00001 ? b : b + (a - b) * Math.exp(-rate * dt);
@@ -47,26 +54,30 @@ export function steering(x: number, z: number, yaw: number, speed: number) {
   return { x: (x * c + z * s) * scale, z: (z * c - x * s) * scale };
 }
 
-// Sweep a padded boom against static architecture. Ignore moving actors and foliage.
-export function clearance(p: Point, yaw: number, pitch: number, length: number, walls: Wall[]) {
-  const dx = Math.cos(pitch) * Math.sin(yaw),
-    dz = Math.cos(pitch) * Math.cos(yaw);
-  const ix = 1 / (dx || 1e-9),
-    iz = 1 / (dz || 1e-9);
+// Sweep the entire sight line, including the near plane. Raised boxes represent
+// headers and ceilings. The pivot is the rendered focus, independent of gait.
+export function clearance(
+  p: Point,
+  yaw: number,
+  pitch: number,
+  length: number,
+  walls: Wall[],
+  focus = 1.7,
+) {
+  const ix = 1 / (Math.sin(yaw) * Math.cos(pitch) || 1e-10);
+  const iz = 1 / (Math.cos(yaw) * Math.cos(pitch) || 1e-10);
+  const iy = 1 / (Math.sin(pitch) || 1e-10);
+  const pad = 0.15;
   for (const w of walls) {
-    const a = (w.left - p.x) * ix,
-      b = (w.right - p.x) * ix,
-      c = (w.front - p.z) * iz,
-      d = (w.back - p.z) * iz;
-    const start = Math.max(Math.min(a, b), Math.min(c, d));
-    const end = Math.min(Math.max(a, b), Math.max(c, d));
-    if (
-      start > 0 &&
-      start <= end &&
-      start < length &&
-      1.7 + start * Math.sin(pitch) < w.height + 0.25
-    )
-      length = Math.max(0.28, start - 0.22);
+    const a = (w.left - pad - p.x) * ix,
+      b = (w.right + pad - p.x) * ix;
+    const c = (w.front - pad - p.z) * iz,
+      d = (w.back + pad - p.z) * iz;
+    const e = ((w.bottom ?? 0) - pad - focus) * iy,
+      f = (w.height + pad - focus) * iy;
+    const start = Math.max(0, Math.min(a, b), Math.min(c, d), Math.min(e, f));
+    const end = Math.min(Math.max(a, b), Math.max(c, d), Math.max(e, f));
+    if (start <= end && start < length) length = start;
   }
   return length;
 }
@@ -74,16 +85,45 @@ export class Boom {
   yaw = 0;
   pitch = 0.31;
   radius = 9;
-  follow(p: Point, yaw: number, pitch: number, length: number, dt: number, walls: Wall[]) {
-    this.yaw = ease(this.yaw, yaw, 16, dt);
-    this.pitch = ease(this.pitch, pitch, 16, dt);
-    const safe = clearance(p, this.yaw, this.pitch, length, walls);
-    this.radius = Math.min(safe, ease(this.radius, safe, 7, dt));
-    const planar = this.radius * Math.cos(this.pitch);
+  follow(
+    p: Point,
+    yaw: number,
+    pitch: number,
+    length: number,
+    dt: number,
+    walls: Wall[],
+    focus = 1.7,
+  ) {
+    const delta = Math.atan2(Math.sin(yaw - this.yaw), Math.cos(yaw - this.yaw));
+    this.yaw += clamp(ease(0, delta, 14, dt), -5 * dt, 5 * dt);
+    this.pitch = ease(this.pitch, pitch, 14, dt);
+    // Look a fraction of a turn ahead to soften corner entry, but always
+    // enforce current clearance immediately, even on a dropped frame.
+    const limit = clearance(p, this.yaw, this.pitch, length, walls, focus);
+    const ahead = clearance(
+      p,
+      this.yaw + clamp(delta, -0.32, 0.32),
+      this.pitch,
+      length,
+      walls,
+      focus,
+    );
+    const desired = Math.min(limit, ahead);
+    this.radius = Math.min(limit, ease(this.radius, desired, desired < this.radius ? 12 : 6, dt));
+    // In a tight aisle lift the eye above the shoulders instead of hiding
+    // the avatar. Sweep the new diagonal as well (e.g. under a low lintel).
+    const tight = clamp(1 - this.radius / 2.65, 0, 1);
+    const planar = Math.max(0.001, this.radius * Math.cos(this.pitch));
+    const up = this.radius * Math.sin(this.pitch) + 2.25 * tight * tight * (3 - 2 * tight);
+    const elevation = Math.atan2(up, planar);
+    const range = tight
+      ? clearance(p, this.yaw, elevation, Math.hypot(up, planar), walls, focus)
+      : this.radius;
+    const reach = range * Math.cos(elevation);
     return {
-      x: p.x + Math.sin(this.yaw) * planar,
-      y: 1.7 + Math.sin(this.pitch) * this.radius,
-      z: p.z + Math.cos(this.yaw) * planar,
+      x: p.x + Math.sin(this.yaw) * reach,
+      y: focus + Math.sin(elevation) * range,
+      z: p.z + Math.cos(this.yaw) * reach,
     };
   }
 }
@@ -119,7 +159,8 @@ export function planRoute(
     const r = e.radius + 0.75;
     for (let z = Math.max(-150, Math.ceil(e.z - r)); z <= Math.min(150, e.z + r); z++)
       for (let x = Math.max(-150, Math.ceil(e.x - r)); x <= Math.min(150, e.x + r); x++) {
-        if (Math.abs(x) <= 150 && Math.abs(z) <= 150 && (x - e.x) ** 2 + (z - e.z) ** 2 <= r * r) seen[at(x, z)] = -1;
+        if (Math.abs(x) <= 150 && Math.abs(z) <= 150 && (x - e.x) ** 2 + (z - e.z) ** 2 <= r * r)
+          seen[at(x, z)] = -1;
       }
   }
   const queue = new Int32Array(n * n);

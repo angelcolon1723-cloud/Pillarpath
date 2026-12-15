@@ -43,6 +43,16 @@ try {
     await page.waitForTimeout(130);
   };
   const click = async (s) => {
+    const category = {
+      Mei: "0",
+      Gold: "6",
+      Wide: "4",
+      Crop: "1",
+      Ink: "5",
+      "Outfit 2": "2",
+      "Complexion 3": "3",
+    }[s];
+    if (category) await page.locator("#garden select").selectOption(category);
     await page.evaluate(
       (s) =>
         [...document.querySelectorAll("button")]
@@ -100,6 +110,66 @@ try {
   assert.match(await page.locator("body").innerText(), /stamp collected/);
   await click("Return to garden");
   await step(3);
+  assert.match(await page.locator("header").innerText(), /Reading Garden/);
+  // Leave the centre exhibit for the west reading stand, then retrace
+  // the route and leave through the doors without a scene reload.
+  const walk = async (key, frames) => {
+    await page.keyboard.down("Shift");
+    await page.keyboard.down(key);
+    await step(frames);
+    await page.keyboard.up(key);
+    await page.keyboard.up("Shift");
+    await step(5);
+  };
+  await walk("a", 6);
+  await click("Read journal");
+  await click("12");
+  assert.match(await page.locator("#garden section").innerText(), /subtracting/);
+  await click("7");
+  assert.match(await page.locator("#garden section").innerText(), /Exactly/);
+  await click("Return to garden");
+  await walk("d", 6);
+  await walk("s", 34);
+  assert.match(await page.locator("header").innerText(), /Orchard Court/);
+  const pinch = (type, span) =>
+    c.send("Input.dispatchTouchEvent", {
+      type: "touch" + type,
+      touchPoints: span
+        ? [
+            { id: 1, x: 195 - span, y: 300 },
+            { id: 2, x: 195 + span, y: 300 },
+          ]
+        : [],
+    });
+  await pinch("Start", 32);
+  await pinch("Move", 85);
+  await pinch("End", 0);
+  await step(10);
+  await click("Recenter camera");
+  await step(20);
+  assert.match(await page.locator("header").innerText(), /Orchard Court/);
+  for (const [width, height] of [
+    [320, 480],
+    [320, 504],
+    [360, 540],
+    [640, 320],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await click("Menu");
+    await click("Customize explorer");
+    for (let i = 0; i < 7; i++) {
+      await page.locator("#garden select").selectOption(String(i));
+      assert.ok(
+        await page
+          .locator("#garden section")
+          .evaluate(
+            (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+          ),
+        width + "x" + height + " category " + i,
+      );
+    }
+    await click("Return to garden");
+  }
   for (const width of [320, 360]) {
     await page.setViewportSize({ width, height: 640 });
     await click("Menu");
@@ -135,7 +205,7 @@ try {
   assert.equal(await page.locator("a[href],input,iframe").count(), 0);
   assert.deepEqual(errors, []);
   console.log(
-    "Guide selection, preferences, reload, walk, run, cancellation and both solar lesson branches passed.",
+    "Guide selection, preferences, reload, walk, run, cancellation entry, journal, exit and both solar lesson branches passed.",
   );
 } finally {
   await browser.close();

@@ -70,3 +70,32 @@ test("outdoor route skirts walls and locked districts", () => {
     p = q;
   }
 });
+
+test("focus height and raised lintels constrain the entire sight line", () => {
+  const p = { x: 0, z: 0 },
+    w = { left: -1, right: 1, front: 1, back: 4, height: 1.3 };
+  assert.ok(clearance(p, 0, 0, 4, [w], 1.19) < 1);
+  assert.equal(clearance(p, 0, 0, 4, [w], 1.7), 4);
+  const beam = { ...w, bottom: 2.2, height: 4 };
+  assert.equal(clearance(p, 0, 0, 4, [beam], 1.19), 4);
+  assert.ok(clearance(p, 0, 0.48, 4, [beam], 1.19) < 2);
+  assert.ok(clearance(p, 0, -0.25, 4, [w], 1.7) < 2);
+});
+test("tight-wall recovery raises the eye and respects overhead clearance", () => {
+  const boom = new Boom(),
+    p = { x: 0, z: 0 };
+  const wall = { left: -1, right: 1, front: 0.35, back: 0.5, height: 4 };
+  const ceiling = { ...wall, front: -1, back: 1, bottom: 2.95 };
+  for (let i = 0; i < 90; i++) {
+    const eye = boom.follow(p, 0, 0, 4, 1 / 30, [wall, ceiling], 1.19);
+    assert.ok(eye.z < 0.35 && eye.y > 2 && eye.y < 2.95);
+  }
+});
+test("recenter crosses the angle seam by the short arc", () => {
+  const b = new Boom();
+  b.yaw = Math.PI - 0.1;
+  for (let i = 0; i < 100; i++) {
+    b.follow({ x: 0, z: 0 }, -Math.PI + 0.1, 0, 4, 1 / 60, []);
+    assert.ok(b.yaw > 3 && b.yaw < 3.25);
+  }
+});

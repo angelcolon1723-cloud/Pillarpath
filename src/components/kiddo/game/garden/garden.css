@@ -3,7 +3,7 @@
   inset: 0;
   background: #163731;
   color: white;
-  touch-action: none;
+  touch-action: auto;
   user-select: none;
   font: 15px system-ui;
   overflow: hidden;
@@ -114,7 +114,7 @@
 #garden [aria-pressed="true"] {
   outline: 3px solid #fff;
 }
-@media (max-height: 550px) {
+@media (orientation: landscape) and (min-width: 520px) and (max-height: 550px) {
   #garden section {
     left: auto;
     right: 12px;
@@ -152,7 +152,7 @@
 #garden:has(.studio) .pad {
   display: none;
 }
-@media (max-height: 550px) {
+@media (orientation: landscape) and (min-width: 520px) and (max-height: 550px) {
   #garden section.studio {
     width: 49%;
     max-height: 90dvh;
@@ -226,4 +226,120 @@
     padding-inline: 12px;
     font-size: 16px;
   }
+}
+
+#garden canvas,
+#garden .pad {
+  touch-action: none;
+}
+#garden[data-open] :is(header, .pad, .action) {
+  display: none;
+}
+#garden section.studio {
+  max-height: 48dvh;
+  padding: 10px 12px;
+  gap: 8px;
+}
+#garden .studio :is(button, select) {
+  min-height: 44px;
+  min-width: 44px;
+}
+#garden .category {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+#garden .category select {
+  background: #164545;
+  color: white;
+  border: 1px solid #dab977;
+  border-radius: 10px;
+  padding: 4px 12px;
+  flex: 1;
+}
+#garden .studio .choices {
+  width: 100%;
+  justify-content: space-evenly;
+}
+#garden .return {
+  position: sticky;
+  bottom: 0;
+  background: #ffde99;
+  color: #092b2b;
+  z-index: 1;
+}
+@media (orientation: landscape) and (min-width: 520px) {
+  #garden section.studio {
+    width: min(46%, 340px);
+    left: auto;
+    right: 6px;
+    transform: none;
+    max-height: 94dvh;
+    bottom: 3dvh;
+  }
+  #garden .studio button {
+    padding: 4px;
+    font-size: 12px;
+  }
+}
+
+#garden[data-open="menu"] section {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 10px;
+  gap: 6px;
+  max-height: 62dvh;
+}
+#garden[data-open="menu"] section :is(h2, small, .return) {
+  grid-column: 1/-1;
+}
+#garden[data-open="menu"] section button {
+  padding: 6px;
+  font-size: 13px;
+  min-height: 44px;
+}
+#garden[data-open="menu"] section h2 {
+  font-size: 19px;
+}
+#garden[data-open="menu"] section small {
+  font-size: 11px;
+}
+#garden .studio .row:first-of-type button {
+  flex: 1;
+  padding-inline: 3px;
+}
+@media (orientation: portrait) and (max-height: 550px) {
+  #garden section.studio {
+    padding: 8px;
+    gap: 4px;
+  }
+  #garden[data-open="menu"] section {
+    max-height: 70dvh;
+  }
+}
+#garden header .center-view {
+  margin-left: auto;
+  margin-right: 6px;
+  font-size: 24px;
+  width: 44px;
+  padding: 0;
+  background: #092b2bbd;
+}
+#garden .pad {
+  background: #12343640;
+  border-color: #ffffff85;
+}
+#garden .action {
+  background: #ffe1a2ed;
+}
+#garden[data-open="book"] section {
+  padding: 14px;
+  gap: 8px;
+}
+#garden[data-open="book"] .choices button {
+  flex: 1;
+}
+#garden[data-open="book"] .choices {
+  gap: 10px;
 }
