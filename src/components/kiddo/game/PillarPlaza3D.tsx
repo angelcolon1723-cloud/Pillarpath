@@ -2070,6 +2070,34 @@ function startPlaza(root: HTMLElement, THREE: any, api: PlazaApi, hooks: PlazaHo
         item("Close and explore",closeDirectory);
       }));
     });
+    // Guided life-skills rehearsal: intentionally local, with no ledger or unlock writes.
+    item("Everyday life · Guided practice",()=>{
+      const lessons = [
+        {name:"Make your bed",steps:["Straighten the sheet","Arrange the pillow","Fold the blanket"],tip:"Ask your grown-up which part you can do at home."},
+        {name:"Care for a plant",steps:["Check the soil","Choose a little water if dry","Put the watering can away"],tip:"Ask before watering a real plant."},
+        {name:"Plan a shopping trip",steps:["List what you need","Compare pretend prices","Keep some pretend savings"],tip:"Plan a real shopping list with a grown-up."}
+      ];
+      const showLessons=()=>{
+        content.replaceChildren();
+        const h=document.createElement("h2");h.textContent="Everyday life · Practice";content.appendChild(h);
+        const p=document.createElement("p");p.textContent="Try a routine, then practice it in real life with your grown-up. No Units are earned here.";content.appendChild(p);
+        item("Back to worlds",()=>travel.click());
+        lessons.forEach(lesson=>item(lesson.name,()=>{
+          let step=0;
+          const render=()=>{
+            content.replaceChildren();
+            const heading=document.createElement("h2");heading.textContent=lesson.name;content.appendChild(heading);
+            const status=document.createElement("p");status.setAttribute("role","status");
+            status.textContent=step===lesson.steps.length?"Practice complete. "+lesson.tip:"Step "+(step+1)+" of "+lesson.steps.length;content.appendChild(status);
+            if(step<lesson.steps.length)item(lesson.steps[step],()=>{step++;render();});
+            item("Choose another routine",showLessons);
+            item("Return to exploration",closeDirectory);
+            (content.querySelector("button") as HTMLButtonElement)?.focus();
+          };render();
+        }));
+        (content.querySelector("button") as HTMLButtonElement)?.focus();
+      };showLessons();
+    });
     item("Pillar Transit · Scenic city ride",()=>{closeDirectory();startRide();});
     for(const i of [0,1,3,2,4]){
       item(DIST[i].n+(isOpen(i)?" · Walk there":" · Locked"),()=>{
