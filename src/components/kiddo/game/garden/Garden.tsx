@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import * as T from "three";
-import { Human, stations, overlaps, ground } from "./human";
+import { Human, stations, overlaps, ground, lane } from "./human";
 import { GardenCamera } from "./camera";
 import { Motor, steering, clamp, ease } from "../motion";
 import { tones, guideDefaults, migrateTone } from "./complexion";
 import { explorer } from "./explorer";
+import { footfall } from "./climate";
 import { arcade } from "./arcade";
 import { AmbientTransition } from "../ambientTransition";
 import { LivingEnvironment } from "../livingEnvironment";
@@ -93,7 +94,9 @@ function Visit({
     effects.current = { weatherMode, buzz, sound };
   }, [weatherMode, buzz, sound]);
   const pan = useRef(0);
-  const breeze = useRef<{ gain: GainNode; filter: BiquadFilterNode } | null>(null);
+  const breeze = useRef<{ buffer: AudioBuffer; gain: GainNode; filter: BiquadFilterNode } | null>(
+    null,
+  );
   function startAir(ac: AudioContext) {
     const source = ac.createBufferSource(),
       gain = ac.createGain(),
@@ -107,7 +110,7 @@ function Visit({
     source.loop = true;
     source.connect(filter).connect(gain).connect(ac.destination);
     source.start();
-    breeze.current = { gain, filter };
+    breeze.current = { buffer, gain, filter };
   }
   function chime() {
     if (effects.current.buzz) navigator.vibrate?.(18);
@@ -145,7 +148,7 @@ function Visit({
   const [angle, turn] = useState(0),
     [closeup, zoom] = useState(false),
     [message, status] = useState("Preparing explorer…");
-  const [fps, setFps] = useState(0);
+  const [sample, setSample] = useState("");
   const [verb, setVerb] = useState("");
   const [stance, setStance] = useState(false);
   const [carried, setCarried] = useState(false);
@@ -200,6 +203,8 @@ function Visit({
     const ambient = new AmbientTransition();
     const environment = new LivingEnvironment();
     renderer.shadowMap.enabled = true;
+    renderer.shadowMap.autoUpdate = false;
+    let shadowAge = Infinity;
     renderer.shadowMap.type = T.PCFShadowMap;
     const scene = new T.Scene(),
       cam = new T.PerspectiveCamera(52, 1, 0.045, 90),
@@ -230,13 +235,16 @@ function Visit({
       previous = 0,
       t = 0,
       phase = 0,
+      footPhase = 0,
+      dockBlend = 0,
       blend = 0,
       wave = 0,
       close = false,
       indoors = false,
-      quality = Math.min(devicePixelRatio, 1.6),
+      quality = Math.min(devicePixelRatio, matchMedia("(pointer:coarse)").matches ? 1.15 : 1.6),
       elapsed = 0,
       frames = 0;
+    const intervals: number[] = [];
     // Resizing resets the WebGL drawing buffer. Commit size changes only
     // at the beginning of a frame, including orientation and quality changes.
     let resizePending = true;
@@ -420,6 +428,7 @@ function Visit({
       const c = controls.current,
         style = c.panel === "style";
       if (style !== wasStyle) {
+        intervals.length = 0;
         wasStyle = style;
         resizePending = true;
         elapsed = frames = 0;
@@ -466,7 +475,16 @@ function Visit({
       const cameraInDoorway =
         Math.abs(cam.position.x) < 2.55 &&
         (cam.position.z * z <= 0 || (cam.position.z < 0.55 && cam.position.z > -2.5));
-      const open = garden.doors.step(x, z, dt, t, weather.particleIntensity, cameraInDoorway);
+      const open = garden.doors.step(
+        x,
+        z,
+        dt,
+        t,
+        weather.particleIntensity,
+        cameraInDoorway,
+        garden.doors.grasp > 0.9 && hero.touched(garden.doors.handle),
+        human.carrying || human.airborne || human.crouching,
+      );
       if (!human.locked) motor.step(p, v.x, v.z, dt);
       if (!human.locked) {
         if (blocked(p.x, z)) {
@@ -490,7 +508,7 @@ function Visit({
         pose.handles = true;
         pose.reach = garden.doors.grasp;
       }
-      const nextVerb = academy ? human.nearby(p) : "";
+      const nextVerb = academy ? (human.action ? "…" : human.nearby(p)) : "";
       if (nextVerb !== lastVerb) {
         setVerb(nextVerb);
         lastVerb = nextVerb;
@@ -520,6 +538,23 @@ function Visit({
       );
       run = ease(run, dt ? clamp((walk / dt - 1.75) / 1.3, 0, 1) : 0, 12, dt);
       phase += walk * (4.45 - run * 1.4);
+      const strideNumber = Math.floor(phase / Math.PI);
+      if (
+        footPhase !== strideNumber &&
+        !human.airborne &&
+        effects.current.sound &&
+        music.current &&
+        breeze.current &&
+        !document.hidden
+      )
+        footfall(
+          music.current,
+          breeze.current.buffer,
+          p.z < 0 || ground(p) > 0,
+          weather.rain,
+          strideNumber % 2 ? 1 : -1,
+        );
+      footPhase = strideNumber;
       blend = ease(blend, dt ? Math.min(1, (walk / dt) * 1.22) : 0, 18, dt);
       if (c.wave) {
         wave = 2.15;
@@ -529,7 +564,8 @@ function Visit({
       if (walk > 0.001 || c.panel || human.locked || human.carrying || human.airborne || pose.reach)
         wave = 0;
       const face = style || wave > 0;
-      const bookRange = academy && Math.hypot(p.x - garden.desk.x, p.z - garden.desk.z) < 1.52;
+      const bookRange =
+        academy && !human.carrying && Math.hypot(p.x - garden.desk.x, p.z - garden.desk.z) < 1.52;
       if (byBook !== bookRange) {
         byBook = bookRange;
         setBook(byBook);
@@ -558,12 +594,19 @@ function Visit({
         style ? undefined : pose,
       );
       if (academy) {
+        garden.placeCart(human.cartZ);
+        garden.volume.visible = reading > 0.1 && !style && !human.carrying;
+        if (garden.volume.visible && hero.grip(grip)) {
+          garden.volume.position.copy(grip);
+          garden.volume.rotation.set(0.53, hero.root.rotation.y, 0, "YXZ");
+        }
+        garden.gate.position.z = lane - 0.88 * human.gate;
         garden.packet.visible = !human.planted && !style;
         garden.sprout.visible = human.planted;
         if (human.planted) garden.sprout.scale.setScalar(ease(garden.sprout.scale.x, 1, 4, dt));
         else garden.sprout.scale.setScalar(0.01);
         if (!style && human.carrying && hero.grip(grip)) {
-          garden.packet.position.lerp(grip, 1 - Math.exp(-24 * dt));
+          garden.packet.position.copy(grip);
           garden.packet.rotation.y = hero.root.rotation.y;
         } else if (!human.carrying) {
           grip.set(stations[0].x, 0.97, stations[0].z);
@@ -578,31 +621,54 @@ function Visit({
         weather.vegetationMotion,
         quality < 1,
         cam.position.z,
+        weather.cloud,
+        weather.rain,
       );
       indoorBlend = ease(indoorBlend, clamp((1.5 - p.z) / 3, 0, 1), 6, dt);
-      if (style) {
+      if (
+        style &&
+        canvas.parentElement?.querySelector(".studio") &&
+        canvas.parentElement.querySelector(".views")
+      ) {
         // Preview on a clear strip of the court even if the explorer is
         // between shelves. Restore the logical position after rendering.
 
-        const landscape = cam.aspect > 1 && canvas.clientWidth >= 520;
-        const focus = c.close ? [1.605, 1.71, 1.535][Number(c.colors[0])] : 0.91;
-        const range = c.close ? 0.79 : 4.05;
+        const w = canvas.clientWidth,
+          h = canvas.clientHeight;
+        const panel = canvas.parentElement!.querySelector(".studio")!.getBoundingClientRect();
+        const toolbar = canvas.parentElement!.querySelector(".views")!.getBoundingClientRect();
+        const landscape = w > h && w >= 520;
+        const width = landscape ? panel.left : w;
+        const top = toolbar.bottom;
+        const height = Math.max(1, (landscape ? h : panel.top) - top);
+        const focus = c.close ? [1.605, 1.71, 1.535][Number(c.colors[0])] : 0.93;
+        const range = c.close
+          ? Math.max((0.72 * h) / 480, (0.4 * h) / height, (0.37 * h) / width)
+          : Math.max((2.16 * h) / height, (1.16 * h) / width);
         const previewZ = c.light === "Garden" ? -3.85 : 7.45;
         cam.position.set(0, focus, previewZ + range);
         cam.lookAt(0, focus, previewZ);
-        const w = canvas.clientWidth,
-          h = canvas.clientHeight;
-        cam.setViewOffset(w, h, landscape ? w * 0.23 : 0, landscape ? 0 : h * 0.245, w, h);
+        cam.setViewOffset(w, h, (w - width) * 0.5, (h - height) * 0.5 - top, w, h);
       } else {
         if (cam.view?.enabled) cam.clearViewOffset();
         boom.focus = ease(
           boom.focus,
-          1.04 + (academy ? ground(p) : 0) - 0.18 * pose.seat - 0.14 * pose.crouch,
+          1.04 +
+            (human.dock ? human.y : academy ? ground(p) : 0) -
+            0.18 * pose.seat -
+            0.14 * pose.crouch,
           8,
           dt,
         );
+        // The marked boarding bay is inside the tram collider. Keep
+        // the lens on the open aisle side throughout the transfer.
+        const dock = human.dock;
+        // Solve from the aisle while boarding. The avatar goes inside
+        // the vehicle, but the orbit pivot stays outside its collision box.
+        const pivot = dock ? { x: clamp(p.x, -4.64, 4.64), z: p.z } : p;
+        dockBlend = ease(dockBlend, dock ? 1 : 0, 10, dt);
         const eye = boom.follow(
-          p,
+          pivot,
           yaw,
           pitch + 0.12 * indoorBlend,
           distance * (1 - 0.18 * indoorBlend),
@@ -610,6 +676,12 @@ function Visit({
           garden.sight,
         );
         cam.position.set(eye.x, eye.y, eye.z);
+        if (dockBlend > 0.001 && Math.abs(p.z - lane) < 0.45 && Math.abs(p.x) > 3.45) {
+          const q = dockBlend;
+          cam.position.x += (Math.sign(p.x) * 2.22 - eye.x) * q;
+          cam.position.y += (boom.focus + 0.34 - eye.y) * q;
+          cam.position.z += (lane + 0.72 - eye.z) * q;
+        }
         cam.lookAt(p.x, boom.focus, p.z);
       }
       if (close !== Math.hypot(p.x, p.z + 6.3) < 2.98) {
@@ -640,6 +712,14 @@ function Visit({
         1,
       );
       renderer.toneMappingExposure = sensory.exposure * (0.85 + 0.15 * weather.ambientLight);
+      // Refresh moving shadows more often than the slow daylight cycle.
+      // Never spend a second geometry pass on every frame of a stationary shot.
+      shadowAge += dt;
+      const active =
+        walk > 0 || blend > 0.04 || human.locked || human.airborne || pose.reach > 0.01 || wave > 0;
+      renderer.shadowMap.needsUpdate =
+        style || resizePending || shadowAge >= (active ? (quality < 1 ? 1 / 15 : 1 / 30) : 0.2);
+      if (renderer.shadowMap.needsUpdate) shadowAge = 0;
       if (style) {
         const actualX = p.x,
           actualZ = p.z;
@@ -650,16 +730,30 @@ function Visit({
         if (neutral) scene.add(hero.root);
         p.set(actualX, human.y, actualZ);
       } else renderer.render(scene, cam);
+      // Count only uninterrupted gameplay. The owner can read the
+      // most recent three-second sample without recording or telemetry.
+      if (c.panel || document.hidden || !wallTime) {
+        elapsed = frames = intervals.length = 0;
+        return;
+      }
       frames++;
       elapsed += wallTime;
-      if (elapsed > 3) {
-        if (!c.panel && !document.hidden) setFps(Math.round(frames / elapsed));
+      intervals.push(wallTime * 1000);
+      if (elapsed >= 3) {
+        intervals.sort((a, b) => a - b);
+        setSample(
+          Math.round(frames / elapsed) +
+            " FPS · p95 " +
+            Math.round(intervals[Math.ceil(frames * 0.95) - 1]) +
+            " ms",
+        );
+        intervals.length = 0;
         const next = clamp(
           quality + (frames / elapsed < 29 ? -0.15 : frames / elapsed > 53 ? 0.08 : 0),
-          0.82,
+          0.72,
           Math.min(1.6, devicePixelRatio),
         );
-        if (!c.panel && next !== quality) {
+        if (next !== quality) {
           quality = next;
           resizePending = true;
         }
@@ -673,6 +767,7 @@ function Visit({
       renderer.setAnimationLoop(null);
       scene.environment?.dispose();
       garden.doors.dispose();
+      garden.air.dispose();
       music.current?.close();
       music.current = null;
       breeze.current = null;
@@ -716,7 +811,7 @@ function Visit({
       <div className="pad">
         <div ref={stick} />
       </div>
-      {!panel && verb !== "Stand" && !carried && (
+      {!panel && !["…", "Stand", "Descend", "Leave tram"].includes(verb) && !carried && (
         <div className="movement">
           <button
             aria-label="Crouch"
@@ -731,6 +826,7 @@ function Visit({
         </div>
       )}
       <button
+        hidden={verb === "…"}
         className="action"
         onClick={() => {
           if (verb) controls.current.use = true;
@@ -758,6 +854,25 @@ function Visit({
                 ? "Examine seeds"
                 : "Wave")}
       </button>
+      {panel === "style" && (
+        <div className="views">
+          {["Front", "Side", "Rear", "Face"].map((name, i) => (
+            <button
+              key={name}
+              aria-pressed={closeup ? i === 3 : i !== 3 && angle === [0, Math.PI / 2, Math.PI][i]}
+              onClick={() => {
+                turn([0, Math.PI / 2, Math.PI, 0][i]);
+                zoom(i === 3);
+              }}
+            >
+              {name}
+            </button>
+          ))}
+          <button className="return" aria-label="Return to garden" onClick={() => show("")}>
+            Done
+          </button>
+        </div>
+      )}
       {panel && (
         <section className={panel === "style" ? "studio" : ""}>
           <h2>
@@ -849,7 +964,7 @@ function Visit({
               <small>Better than yesterday. · The Society of Becoming.</small>
               <small>
                 Push past the ring to sprint. Jump while still to hop.{" "}
-                {fps > 0 ? "Last play sample · " + fps + " FPS" : ""}
+                {sample && "Last 3 s · " + sample}
               </small>
             </>
           ) : panel === "lands" ? (
@@ -886,19 +1001,6 @@ function Visit({
             </>
           ) : panel === "style" ? (
             <>
-              <div className="row">
-                {["Front", "Side", "Rear", "Face"].map((name, i) => (
-                  <button
-                    key={name}
-                    onClick={() => {
-                      turn([0, Math.PI / 2, Math.PI, 0][i]);
-                      zoom(i === 3);
-                    }}
-                  >
-                    {name}
-                  </button>
-                ))}
-              </div>
               <div className="category">
                 {category !== 3 && "Customize"}
                 <select
@@ -1015,15 +1117,17 @@ function Visit({
               )}
             </>
           )}
-          <button
-            className="return"
-            onClick={() => {
-              controls.current.shaded = false;
-              show("");
-            }}
-          >
-            Return to garden
-          </button>
+          {panel !== "style" && (
+            <button
+              className="return"
+              onClick={() => {
+                controls.current.shaded = false;
+                show("");
+              }}
+            >
+              Return to garden
+            </button>
+          )}
         </section>
       )}
     </div>

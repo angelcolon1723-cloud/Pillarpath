@@ -16,7 +16,7 @@ let n = 0,
   under = 0,
   worst;
 for (const open of [false, true]) {
-  for (let i = 0; i < 11; i++) g.doors.step(0, open ? 0.5 : 7, 0.1, 1, 0, false);
+  for (let i = 0; i < 11; i++) g.doors.step(0, open ? 0.5 : 7, 0.1, 1, 0, false, true);
   for (let x = -6.6; x <= 6.62; x += 0.32)
     for (let z = -9.1; z <= 11.49; z += 0.32) {
       const p = { x, z };

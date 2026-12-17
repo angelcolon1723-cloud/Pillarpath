@@ -110,7 +110,7 @@ try {
   await touch("Start", 742);
   await step(8);
   await touch("Move", 720);
-  await step(40);
+  await step(51);
   await touch("Cancel");
   await step(6);
   assert.match(await page.locator("body").innerText(), /Explore the Sun/);
@@ -178,6 +178,25 @@ try {
     for (let i = 0; i < 7; i++) {
       await page.locator("#garden select[aria-label=Category]").selectOption(String(i));
       assert.ok(
+        await page.evaluate(() =>
+          [...document.querySelectorAll(".views button,.studio button,.studio select")].every(
+            (el) => {
+              const r = el.getBoundingClientRect();
+              return (
+                r.top >= 0 &&
+                r.bottom <= innerHeight &&
+                r.left >= 0 &&
+                r.right <= innerWidth &&
+                [r.top + 5, r.bottom - 5].every(
+                  (y) => document.elementFromPoint(r.left + r.width / 2, y) === el,
+                )
+              );
+            },
+          ),
+        ),
+        width + " control occluded " + i,
+      );
+      assert.ok(
         await page
           .locator("#garden section")
           .evaluate(
@@ -210,7 +229,7 @@ try {
     );
     const pad = await page.locator(".pad").boundingBox();
     await touch("Start", pad.y + 8, pad.x + pad.width / 2);
-    await step(45);
+    await step(53);
     await touch("End");
     await step(5);
     await click("Start mission");
@@ -280,7 +299,33 @@ try {
     assert.equal(await action(), "Sit");
     await stick(0, 34, 8);
     assert.equal(await action(), "Wave");
-    console.log(width, "touch controls, carry, examine, plant, stairs, sit and stand passed");
+    await reset();
+    await stick(34, 0, 5);
+    await stick(0, 34, 8);
+    for (const name of ["Pull books", "Push books"]) {
+      assert.equal(await action(), name);
+      await button(name);
+      await step(14);
+    }
+    assert.equal(await action(), "Pull books");
+    for (const [dir, enter, leave] of [
+      [-34, "Climb", "Descend"],
+      [34, "Board tram", "Leave tram"],
+    ]) {
+      await reset();
+      await stick(dir, 0, 14);
+      assert.equal(await action(), enter);
+      await button(enter);
+      await step(20);
+      assert.equal(await action(), leave);
+      await button(leave);
+      await step(20);
+      assert.equal(await action(), enter);
+    }
+    console.log(
+      width,
+      "ladder, passenger boarding and exit, touch controls, carry, examine, plant, stairs, sit and stand passed",
+    );
   }
   assert.equal(await page.locator("a[href],input,iframe").count(), 0);
   assert.deepEqual(errors, []);

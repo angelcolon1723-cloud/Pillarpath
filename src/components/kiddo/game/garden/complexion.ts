@@ -25,7 +25,7 @@ export function migrateTone(tone: string, guide: number) {
 const source = ["#693b2b", "#e4af8e", "#e1af89"];
 export function skinMaterial(m: T.MeshStandardMaterial, guide: number) {
   m.toneMapped = false;
-  m.roughness = 0.61;
+  m.roughness = 0.52;
   m.onBeforeCompile = (shader) => {
     shader.uniforms.skinBase = { value: new T.Color(source[guide]) };
     shader.fragmentShader =
@@ -37,7 +37,13 @@ export function skinMaterial(m: T.MeshStandardMaterial, guide: number) {
       vec3 detail = texture2D(map, vMapUv).rgb / skinBase;
       float value = dot(detail,vec3(0.27,0.59,0.14));
       // Retain lips, brows, creases and differences in local pigmentation.
-      diffuseColor.rgb *= mix(vec3(value),detail,0.36) / max(1.0, value*0.84);
+      // Compress the photographic highlights gradually, keeping the
+      // slope continuous through the cheek and forehead midtones.
+      float lightSkin = smoothstep(.22,.79,diffuseColor.g);
+      float high = max(0.,value-1.);
+      float luma = pow(max(.001,min(value,1.)),1.14) + high/(1.+2.45*high);
+      vec3 pigment = detail/max(value,.015);
+      diffuseColor.rgb *= luma * mix(vec3(1.),pigment,.48);
     `,
         )
         .replace(
@@ -47,9 +53,14 @@ export function skinMaterial(m: T.MeshStandardMaterial, guide: number) {
       // applying the architectural warm grade a second time to skin.
       vec3 lightRatio=totalDiffuse/max(diffuseColor.rgb,vec3(0.008));
       float lightLevel=dot(lightRatio,vec3(.2126,.7152,.0722));
-      float shade=clamp(.47+.55*lightLevel,.47,1.18);
+      float shade=.30+1.33*lightLevel/(.97+lightLevel);
       vec3 tint=mix(vec3(1.),lightRatio/max(lightLevel,.05),.16);
-      outgoingLight=diffuseColor.rgb*shade*tint+min(totalSpecular*.32,vec3(.075));
+      vec3 skin=diffuseColor.rgb*shade*tint;
+      // Keep a separate sheen even on deep complexions. Roll off the
+      // brightest channels before converting the result back to sRGB.
+      skin += totalSpecular * mix(.81,.41,lightSkin)/(1.+totalSpecular*5.);
+      vec3 excess = max(skin-.69,0.);
+      outgoingLight=min(skin,vec3(.69))+excess/(1.+excess*3.23);
       #include <opaque_fragment>
     `,
         );

@@ -66,7 +66,7 @@ try {
         const a = document.createElement("canvas");
         a.width = 120;
         a.height = 146;
-        window.drawFrame();
+        for (let i = 0; i < 9; i++) window.drawFrame();
         for (const btn of document.querySelectorAll(".tones button")) {
           btn.click();
           await new Promise((r) => setTimeout(r, 70));
@@ -76,7 +76,7 @@ try {
           a.getContext("2d").drawImage(
             c,
             100 * scale,
-            32 * scale,
+            88 * scale,
             120 * scale,
             146 * scale,
             0,

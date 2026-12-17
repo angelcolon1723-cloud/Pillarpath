@@ -8,7 +8,7 @@ export function threshold(
   glass: T.Material,
   world: ActivityWorld,
 ) {
-  const door = new DoorMotion(0.64, Math.PI * 0.5);
+  const door = new DoorMotion(0.82, Math.PI * 0.5);
   const wings = [-1, 1].map((sign) => {
     const leaf = new T.Group();
     leaf.position.set(sign * 1.96, 0, 0);
@@ -135,23 +135,34 @@ export function threshold(
     get grasp() {
       return grasp;
     },
-    step(x: number, z: number, dt: number, t: number, intensity: number, cameraInDoorway: boolean) {
+    step(
+      x: number,
+      z: number,
+      dt: number,
+      t: number,
+      intensity: number,
+      cameraInDoorway: boolean,
+      touching = false,
+      assisted = false,
+    ) {
       const occupied = Math.abs(x) < 2.6 && Math.abs(z) < 2.6;
       // Outside, reach the centre handles before the automatic assist starts.
       // Keep the inward swing clear when approaching from inside.
-      const atHandle = z >= 0 && z < 0.74 && Math.abs(x) < 0.78;
-      contact = atHandle ? Math.min(0.22, contact + dt) : 0;
+      const centred = Math.abs(x) < 0.13 && !assisted;
+      const atHandle = z >= 0 && z <= 0.58 && centred;
+      contact = atHandle ? Math.min(0.4, contact + dt) : 0;
       if (
-        contact >= 0.22 ||
-        (Math.abs(x) < 2.45 && z < 1.1 && z > -3.55 && (z < 0 || Math.abs(x) >= 0.78))
+        (contact >= 0.3 && touching) ||
+        (Math.abs(x) < 2.45 && z < 1.1 && z > -3.55 && (z < 0 || !centred))
       )
         door.open();
       else door.close(occupied || cameraInDoorway);
       const state = door.step(dt, occupied);
       const side = x >= 0 ? 1 : -1;
       handle.x = side * (1.96 - 1.7 * Math.cos(state.angle));
-      handle.z = 0.09 - 1.7 * Math.sin(state.angle);
-      grasp += ((atHandle && state.angle < 0.29 ? 1 : 0) - grasp) * -Math.expm1(-22 * dt);
+      handle.z = 0.09 * Math.cos(state.angle) - 1.7 * Math.sin(state.angle);
+      handle.x -= side * 0.09 * Math.sin(state.angle);
+      grasp += ((atHandle && state.angle < 0.14 ? 1 : 0) - grasp) * -Math.expm1(-22 * dt);
       wings[0].rotation.y = state.angle;
       wings[1].rotation.y = -state.angle;
       const dx = (Math.cos(state.angle) * 1.96) / 8,

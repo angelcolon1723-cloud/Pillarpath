@@ -386,3 +386,58 @@
 #garden .action {
   min-height: 44px;
 }
+
+/* Keep the view switches and exit entirely outside the scrolling palette. */
+#garden .views {
+  position: absolute;
+  top: calc(6px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(96%, 360px);
+  display: flex;
+  gap: 4px;
+}
+#garden .views button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px;
+  flex: 1;
+  font-size: 12px;
+}
+#garden .views [aria-pressed="true"] {
+  outline: none;
+  border-color: #ffdb89;
+  color: #ffdb89;
+  background: #164545;
+}
+#garden .views .return {
+  position: static;
+}
+#garden section.studio,
+#garden section.studio:has(.tones) {
+  max-height: 49dvh;
+  gap: 6px;
+  padding: 8px;
+  width: min(95%, 360px);
+  border-radius: 18px;
+}
+#garden .studio .choices button {
+  flex: 1;
+  padding-inline: 2px;
+  font-size: 12px;
+}
+#garden .category select {
+  padding-inline: 6px;
+}
+@media (orientation: landscape) and (min-width: 520px) {
+  #garden section.studio,
+  #garden section.studio:has(.tones) {
+    width: min(49%, 340px);
+    max-height: calc(100dvh - 70px);
+  }
+  #garden .views {
+    left: 6px;
+    transform: none;
+    width: min(48%, 330px);
+  }
+}

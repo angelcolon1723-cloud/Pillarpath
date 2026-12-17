@@ -1,7 +1,8 @@
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Wall } from "../motion";
-import { bench, stations, risers } from "./human.ts";
+import { bench, stations, risers, lane, railX, rung, trolley } from "./human.ts";
+import { climate } from "./climate.ts";
 import { threshold } from "./threshold.ts";
 import { themes } from "./fieldwork.ts";
 import type { ActivityWorld } from "../practiceActivities";
@@ -15,6 +16,7 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
   scene.background = scene.environment = sky;
   scene.environmentIntensity = 0.43;
   scene.fog = new T.FogExp2(0xfce1be, 0.021);
+  const air = climate(scene);
   const sun = new T.DirectionalLight(0xffe2ba, 3.2);
   sun.position.set(7, 14, 6);
   sun.castShadow = true;
@@ -29,6 +31,7 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
   });
   sun.shadow.normalBias = 0.018;
   sun.shadow.bias = -0.0002;
+  sun.shadow.radius = 1.55;
   scene.add(sun, new T.HemisphereLight(0xfffafa, 0xd7a78a, 1.43));
   function material(color: string, metalness = 0, file = "", u = 1, v = u) {
     const m = new T.MeshStandardMaterial({ color, metalness, roughness: metalness ? 0.29 : 0.77 });
@@ -41,7 +44,7 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
       m.map = tex;
       if (u > 1) {
         m.bumpMap = tex;
-        m.bumpScale = 0.092;
+        m.bumpScale = file.startsWith("cobble") ? 0.139 : 0.105;
       }
     }
     return m;
@@ -333,6 +336,25 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
     m.side = T.DoubleSide;
     return m;
   });
+  const breeze = { value: 0 },
+    gust = { value: 0 };
+  greens.forEach((m) => {
+    m.onBeforeCompile = (s) => {
+      Object.assign(s.uniforms, { breeze, gust });
+      s.vertexShader =
+        "uniform float breeze; uniform float gust;\n" +
+        s.vertexShader.replace(
+          "#include <begin_vertex>",
+          `
+        #include <begin_vertex>
+        #ifdef USE_INSTANCING
+          float phase=breeze+instanceMatrix[3].x*2.2+instanceMatrix[3].z;
+          transformed.x+=gust*(position.y+.32)*(.22*sin(phase)+.09*sin(phase*2.57));
+        #endif
+      `,
+        );
+    };
+  });
   const leaves: T.Matrix4[][] = greens.map(() => []);
   for (const s of [-1, 1])
     for (const z of [2, 5.8, 9.7, -1.57, -8.86]) {
@@ -352,12 +374,26 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
         [0.96, 0.74],
         [0.94, 0.76],
       ]);
+      // A shallow circulating channel around each raised planting bed.
+      lathe(teal, x, z, [
+        [0.64, 0.08],
+        [1.02, 0.14],
+        [1.035, 0.29],
+        [0.991, 0.29],
+        [0.97, 0.21],
+      ]);
+      lathe(brass, x, z, [
+        [1.034, 0.256],
+        [1.039, 0.28],
+        [1.034, 0.29],
+      ]);
+      piece(new T.RingGeometry(0.73, 1, 32), air.channel, x, 0.255, z, -pi / 2);
       for (let i = 0; i < 205; i++) {
         const a = random() * pi * 2,
           r = random() * 0.85,
           h = 0.8 + random() * 0.29 + (0.85 - r) * 0.75;
         const flower = i % 6 === 1,
-          k = flower ? 3 + (i % 2) : i % 3;
+          k = flower ? 3 + (Math.floor(i / 6) % 2) : i % 3;
         const obj = new T.Object3D();
         obj.position.set(x + Math.sin(a) * r, h, z + Math.cos(a) * r);
         obj.rotation.set(0, a, 0);
@@ -390,6 +426,11 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
       }
       const mesh = new T.InstancedMesh(g, m, bank.length);
       bank.forEach((a, j) => mesh.setMatrixAt(j, a));
+      // Tint the sun-facing tips individually without a material per leaf.
+      const tint = new T.Color();
+      bank.forEach((a, j) =>
+        mesh.setColorAt(j, tint.setScalar(0.74 + 0.24 * a.elements[13] + 0.13 * Math.sin(j))),
+      );
       mesh.computeBoundingSphere();
       mesh.userData.center = outside ? 5.8 : -5;
       mesh.castShadow = true;
@@ -438,9 +479,170 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
     top(leather, 0, 0.15, 0.13, 0.035, 0.008, 0.43);
   }
   // The Court has a stepped reading seat and a pair of seed workstations.
-  const packet = new T.Group(),
+  const cart = new T.Group(),
+    volume = new T.Group();
+  const cartBounds = {
+    left: trolley.x - 0.45,
+    right: trolley.x + 0.45,
+    front: trolley.z - 0.41,
+    back: trolley.z + 0.34,
+    height: 1.12,
+  };
+  const gate = new T.Group(),
+    packet = new T.Group(),
     sprout = new T.Group();
   if (world === "Academy of Tomorrow") {
+    function part(
+      parent: T.Group,
+      m: T.Material,
+      x: number,
+      y: number,
+      z: number,
+      w: number,
+      h: number,
+      d: number,
+    ) {
+      const o = new T.Mesh(new T.BoxGeometry(w, h, d), m);
+      o.position.set(x, y, z);
+      o.castShadow = true;
+      parent.add(o);
+    }
+    for (const side of [-1, 1]) {
+      part(volume, leather, side * 0.088, 0, 0, 0.174, 0.018, 0.212);
+      part(volume, cream, side * 0.088, 0.018, 0, 0.163, 0.023, 0.206);
+      part(volume, teal, side * 0.088, 0.032, -0.052, 0.106, 0.004, 0.022);
+    }
+    volume.visible = false;
+    cart.position.set(trolley.x, 0, trolley.z);
+    walls.push(cartBounds);
+    scene.add(cart, volume);
+    for (const x of [-0.37, 0.37]) {
+      part(cart, teal, x, 0.52, 0, 0.045, 0.74, 0.6);
+      part(cart, brass, x, 0.65, -0.34, 0.038, 0.88, 0.038);
+      box(brass, trolley.x + x, 0.02, 10.65, 0.04, 0.021, 1.76);
+      for (const z of [-0.23, 0.23]) {
+        const wheel = new T.Mesh(new T.CylinderGeometry(0.109, 0.109, 0.046, 14), teal);
+        wheel.rotation.z = pi / 2;
+        wheel.position.set(x, 0.11, z);
+        cart.add(wheel);
+      }
+    }
+    part(cart, brass, 0, 1.07, -0.39, 0.78, 0.05, 0.07);
+    for (const y of [0.22, 0.65]) {
+      part(cart, wood, 0, y, 0, 0.77, 0.052, 0.56);
+      for (let j = 0; j < 6; j++) {
+        const h = 0.21 + 0.071 * Math.sin(j * 1.64 + y);
+        part(
+          cart,
+          [teal, leather, cream][j % 3],
+          -0.278 + j * 0.11,
+          y + h / 2 + 0.027,
+          0,
+          0.102,
+          h,
+          0.38,
+        );
+      }
+    }
+    // Batch the moving assembly by material, keeping the colliders independent.
+    for (const parent of [cart, volume]) {
+      const parts = new Map<T.Material, T.BufferGeometry[]>();
+      for (const o of parent.children) {
+        if (!(o instanceof T.Mesh)) continue;
+        o.updateMatrix();
+        if (!parts.has(o.material)) parts.set(o.material, []);
+        parts.get(o.material)!.push(o.geometry.applyMatrix4(o.matrix));
+      }
+      parent.clear();
+      for (const [m, group] of parts) {
+        const merged = new T.Mesh(mergeGeometries(group), m);
+        merged.castShadow = true;
+        parent.add(merged);
+        group.forEach((g) => g.dispose());
+      }
+    }
+    // West trellis. The brass rungs use the same pitch as the hand targets.
+    wall(-6, lane, 1.96, 1.82, 3.1);
+    for (const side of [-1, 1]) {
+      box(wood, -5.25, 1.49, lane + side * 0.48, 0.15, 2.98, 0.15);
+      box(teal, railX, 1.46, lane + side * 0.32, 0.064, 2.92, 0.065);
+      piece(new T.SphereGeometry(0.085, 12, 8), brass, railX, 2.94, lane + side * 0.32);
+      for (let n = 0; n < 9; n++) {
+        const a = n * 0.67 + side;
+        piece(
+          new T.SphereGeometry(0.085, 8, 5).scale(0.76, 1.7, 0.49),
+          greens[n % 3],
+          -5.14 + 0.08 * Math.sin(a),
+          0.29 + n * 0.3,
+          lane + side * (0.52 + 0.09 * Math.cos(a)),
+          a,
+          0,
+          0.5,
+        );
+      }
+    }
+    box(teal, -5.25, 2.91, lane, 0.3, 0.14, 1.54);
+    for (let n = 1; n <= 11; n++)
+      piece(new T.CylinderGeometry(0.031, 0.031, 0.66, 12), brass, railX, rung * n, lane, pi / 2);
+    for (let n = -3; n <= 3; n++) box(wood, -5.4, 3.04, lane + n * 0.225, 0.87, 0.08, 0.11);
+    // East passenger tram. Batch the chassis with the architecture.
+    // Only the sliding door travels independently of the parked vehicle.
+    wall(6, lane, 1.94, 2.42, 2.4);
+    const rubber = material("#242431");
+    box(teal, 5.94, 0.295, lane, 1.69, 0.13, 2.26);
+    box(brass, 5.94, 0.35, lane, 1.7, 0.035, 2.28);
+    box(wood, 5.94, 0.369, lane, 1.59, 0.029, 2.2);
+    box(cream, 5.94, 2.285, lane, 1.74, 0.105, 2.35);
+    box(teal, 5.94, 2.34, lane, 1.68, 0.06, 2.3);
+    box(brass, 5.94, 2.22, lane, 1.76, 0.04, 2.36);
+    box(teal, 6.67, 0.82, lane, 0.08, 0.98, 2.18);
+    box(teal, 6.1, 0.59, lane, 0.46, 0.44, 0.94);
+    box(leather, 6.1, 0.82, lane, 0.52, 0.13, 0.98);
+    box(leather, 6.32, 1.14, lane, 0.11, 0.67, 0.98, 0, 0.08);
+    for (const side of [-1, 1]) {
+      const end = lane + side * 1.07;
+      box(teal, 5.94, 0.798, end, 1.61, 0.89, 0.12);
+      box(brass, 5.94, 1.23, end, 1.64, 0.065, 0.14);
+      box(glass, 5.94, 1.73, end, 1.48, 0.91, 0.035);
+      box(teal, 5.2, 0.82, lane + side * 0.775, 0.08, 0.9, 0.62);
+      box(cream, 5.16, 1.11, lane + side * 0.775, 0.045, 0.088, 0.63);
+      for (const x of [5.19, 6.67]) {
+        box(brass, x, 1.72, end, 0.053, 1, 0.055);
+        piece(
+          new T.CylinderGeometry(0.265, 0.265, 0.14, 24),
+          rubber,
+          x,
+          0.267,
+          lane + side * 0.76,
+          0,
+          0,
+          pi / 2,
+        );
+        piece(
+          new T.CylinderGeometry(0.152, 0.152, 0.16, 20),
+          brass,
+          x,
+          0.267,
+          lane + side * 0.76,
+          0,
+          0,
+          pi / 2,
+        );
+        piece(new T.SphereGeometry(0.068, 10, 8), light, x, 0.91, end + side * 0.067);
+      }
+    }
+    for (const [w, h, y, m] of [
+      [0.054, 0.73, 0.8, teal],
+      [0.06, 0.044, 1.18, brass],
+      [0.06, 0.043, 0.47, brass],
+    ] as const) {
+      const mesh = new T.Mesh(new T.BoxGeometry(w, h, 0.91), m);
+      mesh.position.set(5.1, y, 0);
+      mesh.castShadow = true;
+      gate.add(mesh);
+    }
+    gate.position.z = lane;
+    scene.add(gate);
     const { x, z } = bench;
     risers.forEach((h, i) => {
       const front = 6.5 - i * 0.46,
@@ -499,7 +701,15 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
   const doors = threshold(scene, teal, brass, glass, world);
   let exhibitLight = 1;
   return {
+    volume,
+    placeCart(z: number) {
+      cart.position.z = z;
+      cartBounds.front = z - 0.41;
+      cartBounds.back = z + 0.34;
+    },
+    air,
     desk,
+    gate,
     packet,
     sprout,
     walls,
@@ -530,17 +740,31 @@ export function arcade(scene: T.Scene, world: ActivityWorld) {
         height: 6,
       })),
     ],
-    update(t: number, dt = 0, shaded = false, daylight = 1, wind = 0.18, low = false, cameraZ = 0) {
+    update(
+      t: number,
+      dt = 0,
+      shaded = false,
+      daylight = 1,
+      wind = 0.18,
+      low = false,
+      cameraZ = 0,
+      cloud = 0.12,
+      rain = 0,
+    ) {
       exhibitLight +=
         ((shaded ? 0.2 : 1) - exhibitLight) * -Math.expm1(-4 * Math.max(0, Math.min(0.1, dt)));
       globe.rotation.y = t * 0.48;
       glow.intensity = (9 + Math.sin(t * 2)) * exhibitLight;
-      foliage.position.x = 0.1 * wind * Math.sin(1.4 * t);
+      air.step(dt, wind, cloud, rain, daylight, sun);
+      breeze.value = t * 1.4;
+      gust.value = wind;
+      floor.roughness = 0.77 - 0.65 * rain;
+      floor.metalness = 0.16 * rain;
       // Distant or low-tier foliage retains its colour without shadow pass work.
       foliage.children.forEach((m) => {
         if (!(m instanceof T.InstancedMesh)) return;
         const far = Math.abs(cameraZ - m.userData.center) > 10;
-        m.count = Math.ceil(m.instanceMatrix.count * (far ? 0.48 : low ? 0.78 : 1));
+        m.count = Math.ceil(m.instanceMatrix.count * (far ? 0.34 : low ? 0.63 : 1));
         m.castShadow = !low && !far;
       });
       sun.position.x = 7 * Math.cos(t / 120);

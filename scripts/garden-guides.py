@@ -51,6 +51,18 @@ def bake(index,skin,suit,shoe):
     race,gender=skin.split('_')
     v=np.array(base['vertices']).reshape(-1,3)+delta('macrodetails/'+race+'-'+gender+'-young')
     pivot=np.array([v[joints[n+'____head']].mean(0) for n in names])
+    # Keep the original guide buffers byte stable. The optional articulation
+    # file restores the source rig indices in the original vertex order.
+    digits=['finger%d-%d.%s'%(i,k,side) for side in "LR" for i in range(1,6) for k in range(1,4)]
+    points=[v[joints[n+'____head']].mean(0).round(5).tolist() for n in digits]
+    def finger(i):
+        while i>=0:
+            b=base['bones'][i]
+            n=b['name'].split('____')[0]
+            if n in digits:return len(names)+digits.index(n)
+            i=b['parent']
+        return 0
+    digitMap=np.array([finger(i) for i in range(len(base['bones']))])
     expr='expression/units/'+race+'/'
     morphs=[delta(expr+'mouth-corner-puller'),delta(expr+'eye-left-closure')+delta(expr+'eye-right-closure'),delta('nose/nose-scale-horiz-incr')]
     texture(next((data/('skins/young_'+skin)/'textures').glob('*diffuse*.png')),skin,2048)
@@ -95,6 +107,10 @@ def bake(index,skin,suit,shoe):
         ids,uvs=np.array(list(pairs)).T
         w=np.array(a['skinWeights']).reshape(len(p),-1)[ids]
         bones=mapping[np.array(a['skinIndices']).reshape(len(p),-1)[ids]]
+        if a is base:
+            labels=digitMap[np.array(a['skinIndices']).reshape(len(p),-1)[ids]]
+            edits=[[int(row),int(slot),int(labels[row,slot])] for row,slot in zip(*np.nonzero(labels*(w>0)))]
+            (out/('guide-%d-hands.json'%index)).write_text(json.dumps(dict(pivots=points,edits=edits),separators=(',',':'))+'\n')
         if name in ['eyebrow001','HighPolyEyes','ponytail01','short02','bob01']:bones[:]=3
         if name==shoe:
             bones[:]=np.where(p[ids,0:1]>0,6,12)

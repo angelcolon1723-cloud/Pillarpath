@@ -107,3 +107,64 @@ test("corner bounded by two walls and a header leaves a clear diagonal", () => {
     assert.ok(eye.y < 3.16 && eye.x < 0.32 && eye.z < 0.32 && c.radius >= 1.65);
   }
 });
+
+test("board behind an open gate, settle into seat and walk out on both timing extremes", () => {
+  for (const fps of [10, 30, 60, 120]) {
+    const h = new Human(),
+      p = { x: 4.3, z: 7.45 };
+    for (const action of ["Board tram", "Leave tram"]) {
+      h.use(p);
+      assert.equal(h.action, action);
+      let crossed = false;
+      for (let i = 0; i < fps * 3; i++) {
+        const x = p.x;
+        h.step(p, 1 / fps);
+        if ((x - 5.1) * (p.x - 5.1) <= 0) {
+          assert.ok(h.gate > 0.97);
+          crossed = true;
+        }
+        if (h.locked) assert.ok(!h.jump(true));
+      }
+      assert.ok(crossed);
+      assert.equal(h.gate, 0);
+      assert.equal(h.pose.seat, action === "Board tram" ? 1 : 0);
+    }
+    assert.equal(h.locked, false);
+    assert.equal(h.y, 0);
+  }
+});
+test("climb and descend the same rungs, then release control", () => {
+  const h = new Human(),
+    p = { x: -4.3, z: 7.45 };
+  for (const action of ["Climb", "Descend"]) {
+    h.use(p);
+    assert.equal(h.action, action);
+    for (let i = 0; i < 75; i++) {
+      const y = h.y;
+      h.step(p, 1 / 30);
+      assert.ok(h.y >= 0 && h.y <= 1.02);
+      assert.ok(Math.abs(h.y - y) < 0.08);
+    }
+    assert.equal(h.y, action === "Climb" ? 1.02 : 0);
+  }
+  assert.equal(h.locked, false);
+  assert.equal(h.pose.feet, undefined);
+});
+test("book trolley travels on the rail with its operator and can be returned", () => {
+  const h = new Human(),
+    p = { x: 1.43, z: 10 };
+  const start = h.cartZ;
+  for (const action of ["Pull books", "Push books"]) {
+    h.use(p);
+    assert.equal(h.action, action);
+    for (let i = 0; i < 64; i++) {
+      h.step(p, 1 / 30);
+      if (h.pose.reach === 1) {
+        assert.ok(Math.abs(h.cartZ - p.z - 0.89) < 1e-6);
+        for (const hand of h.pose.hands) assert.equal(hand.z, h.cartZ - 0.39);
+      }
+    }
+    assert.equal(h.locked, false);
+  }
+  assert.equal(h.cartZ, start);
+});
